@@ -102,6 +102,14 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         // Extract the request path
         $requestPath = $request->server['request_uri'];
 
+        if ($adapter instanceof \Registrar\RDAP\RdapRequestHandler) {
+            $result = $adapter->handleRdapRequest($pdo, $requestPath, $c);
+            $response->header('Content-Type', 'application/rdap+json');
+            $response->status($result['status']);
+            $response->end(json_encode($result['body'], JSON_UNESCAPED_SLASHES));
+            return;
+        }
+
         // Handle domain query
         if (preg_match('#^/domain/([^/?]+)#', $requestPath, $matches)) {
             $domainName = $matches[1];
@@ -109,7 +117,7 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         }
         // Handle help query
         elseif ($requestPath === '/help') {
-            handleHelpQuery($request, $response, $pdo, $c, $adapter);
+            handleHelpQuery($request, $response, $pdo, $c);
         }
         else {
             $response->header('Content-Type', 'application/rdap+json');
@@ -141,20 +149,70 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
 $http->start();
 
 function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $adapter) {
-    try {
-        $domain = normalizeRdapDomain($adapter, urldecode($domainName));
-    } catch (InvalidArgumentException $e) {
+    // Extract and validate the domain name from the request
+    $domain = urldecode($domainName);
+    $domain = trim($domain);
+    $domain = strtolower($domain);
+
+    // Empty domain check
+    if (!$domain) {
         $response->header('Content-Type', 'application/rdap+json');
-        $response->status($e->getCode());
-        $response->end(json_encode(['error' => $e->getMessage()]));
+        $response->status(400); // Bad Request
+        $response->end(json_encode(['error' => 'Please enter a domain name']));
+        return;
+    }
+    
+    // Check domain length
+    if (strlen($domain) > 68) {
+        $response->header('Content-Type', 'application/rdap+json');
+        $response->status(400); // Bad Request
+        $response->end(json_encode(['error' => 'Domain name is too long']));
         return;
     }
 
+    // Convert to Punycode if the domain is not in ASCII
+    if (!mb_detect_encoding($domain, 'ASCII', true)) {
+        $convertedDomain = idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
+        if ($convertedDomain === false) {
+            $response->header('Content-Type', 'application/rdap+json');
+            $response->status(400); // Bad Request
+            $response->end(json_encode(['error' => 'Domain conversion to Punycode failed']));
+            return;
+        } else {
+            $domain = $convertedDomain;
+        }
+    }
+
+    // Check for prohibited patterns in domain names
+    if (!preg_match('/^(?:(xn--[a-zA-Z0-9-]{1,63}|[a-zA-Z0-9-]{1,63})\.){1,3}(xn--[a-zA-Z0-9-]{2,63}|[a-zA-Z]{2,63})$/', $domain)) {
+        $response->header('Content-Type', 'application/rdap+json');
+        $response->status(404); // Bad Request
+        $response->end(json_encode(['error' => 'Domain name invalid format']));
+        return;
+    }
+
+    // Extract TLD from the domain and prepend a dot
     $parts = explode('.', $domain);
-    $tld = '.' . implode('.', array_slice($parts, count($parts) >= 3 ? -2 : -1));
+    $partsCount = count($parts);
+
+    if ($partsCount >= 2) {
+        // Get TLD: last 2 parts if 3+, last 1 part if 2
+        $tldParts = $partsCount >= 3 ? array_slice($parts, -2) : array_slice($parts, -1);
+        $tld = '.' . implode('.', $tldParts);
+            
+        // Get the domain name (SLD) right before the TLD
+        $domainName = $parts[$partsCount - count($tldParts) - 1];
+    } else {
+        $response->header('Content-Type', 'application/rdap+json');
+        $response->status(404); // Bad Request
+        $response->end(json_encode(['error' => 'Invalid domain']));
+        return;
+    }
+
+    // Check if the TLD exists
     if (!$adapter->isValidTLD($pdo, $tld)) {
         $response->header('Content-Type', 'application/rdap+json');
-        $response->status(404);
+        $response->status(404); // Bad Request
         $response->end(json_encode(['error' => 'Invalid TLD. Please search only allowed TLDs']));
         return;
     }
@@ -170,7 +228,13 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
             $response->header('Content-Type', 'application/rdap+json');
             $response->status(404);
             $response->end(json_encode([
-                'rdapConformance' => rdapConformance($adapter),
+                'rdapConformance' => [
+                    'rdap_level_0',
+                    'icann_rdap_response_profile_0',
+                    'icann_rdap_response_profile_1',
+                    'icann_rdap_technical_implementation_guide_0',
+                    'icann_rdap_technical_implementation_guide_1',
+                ],
                 'errorCode' => 404,
                 'title' => 'Not Found',
                 'description' => ['The requested domain was not found in the RDAP database.'],
@@ -229,13 +293,11 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
             return;
         }
 
+        $contacts = [];
         $contacts = $adapter->getContacts($pdo, $domain, $domainDetails);
 
-        $domainId = $domainDetails['id'] ?? null;
-        $domainStatuses = $domainId === null ? [] : $adapter->getDomainStatuses($pdo, $domainId);
-        $dnssecRecords = $domainId === null ? [] : $adapter->getDNSSEC($pdo, $domainId);
-        $nameservers = $adapter->getNameservers($domainDetails);
-        $handle = $adapter->getDomainHandle($domainDetails);
+        $domainStatuses = $adapter->getDomainStatuses($pdo, $domainDetails['id']);
+        $dnssecRecords = $adapter->getDNSSEC($pdo, $domainDetails['id']);
 
         $dsData = array_map(fn($r) => [
             'keyTag'     => $r['key_tag'],
@@ -251,13 +313,36 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
             $secureDNS['dsData'] = $dsData;
         }
 
-        $events = rdapDomainEvents($domainDetails);
-        $remarks = $domainDetails['remarks'] ?? [];
-        $conformance = rdapConformance($adapter, domainResponse: true, minimumData: !empty($c['minimum_data']));
+        // Define the basic events
+        $events = [
+            ['eventAction' => 'registration', 'eventDate' => $domainDetails['crdate']],
+            ['eventAction' => 'expiration', 'eventDate' => $domainDetails['exdate']],
+            ['eventAction' => 'registrar expiration', 'eventDate' => $domainDetails['exdate']],
+            ['eventAction' => 'last update of RDAP database', 'eventDate' => (new DateTime())->format('Y-m-d\TH:i:s.v\Z')],
+        ];
+
+        // Check if domain last update is set and not empty
+        if (isset($domainDetails['update']) && !empty($domainDetails['update'])) {
+            $events[] = ['eventAction' => 'last changed', 'eventDate' => (new DateTime($domainDetails['update']))->format('Y-m-d\TH:i:s.v\Z')];
+        }
+
+        // Check if domain transfer date is set and not empty
+        if (isset($domainDetails['trdate']) && !empty($domainDetails['trdate'])) {
+            $events[] = ['eventAction' => 'transfer', 'eventDate' => (new DateTime($domainDetails['trdate']))->format('Y-m-d\TH:i:s.v\Z')];
+        }
+
+        if ($adapter instanceof \Registrar\RDAP\FOSS) {
+            $domainDetails['registrant_contact_id'] = $contacts['registrant']['id'] ?? null;
+        }
 
         // Construct the RDAP response in JSON format
         $rdapResponse = [
-            'rdapConformance' => $conformance,
+            'rdapConformance' => [
+                'rdap_level_0',
+                'icann_rdap_response_profile_1',
+                'icann_rdap_technical_implementation_guide_1',
+                ...(!empty($c['minimum_data']) ? ['redacted'] : []),
+            ],
             'objectClassName' => 'domain',
             'entities' => array_merge(
                 [
@@ -302,16 +387,15 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
                     ],
                     ],
                 ],
-                array_values(array_filter(array_map(
+                array_map(
                     fn($role) => $adapter->mapContactToVCard($contacts[$role] ?? [], $role, $c, $domain),
                     !empty($c['minimum_data'])
                         ? ['registrant']
                         : ['registrant', 'administrative', 'billing', 'technical']
-                )))
+                )
             ),
-            ...($events !== [] ? ['events' => $events] : []),
-            ...(is_array($remarks) && $remarks !== [] ? ['remarks' => $remarks] : []),
-            ...($domainId !== null || $handle !== '' ? ['handle' => $handle] : []),
+            'events' => $events,
+            'handle' => $adapter->getDomainHandle($domainDetails),
             'ldhName' => $domain,
             'links' => [
                 [
@@ -321,14 +405,15 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
                     'type' => 'application/rdap+json',
                 ]
             ],
-            ...($domainId !== null || $nameservers !== [] ? [
-                'nameservers' => array_map(static fn ($ns) => [
+            'nameservers' => array_map(function ($ns) use ($c) {
+                return [
                     'objectClassName' => 'nameserver',
-                    'ldhName' => $ns['name'],
-                ], $nameservers),
-            ] : []),
-            ...($domainId !== null ? ['status' => $domainStatuses, 'secureDNS' => $secureDNS] : []),
-            ...(in_array('redacted', $conformance, true) ? ['redacted' => getRdapRedactionMap()] : []),
+                    'ldhName' => $ns['name']
+                ];
+            }, $adapter->getNameservers($domainDetails)),
+            'status' => $domainStatuses,
+            "secureDNS" => $secureDNS,
+            ...(!empty($c['minimum_data']) ? ['redacted' => getRdapRedactionMap()] : []),
             "notices" => [
                 [
                     "title" => "Terms of Service",
@@ -399,7 +484,16 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
     }
 }
 
-function handleHelpQuery($request, $response, $pdo, $c, $adapter) {
+function handleHelpQuery($request, $response, $pdo, $c) {
+    // Set the RDAP conformance levels
+    $rdapConformance = [
+        'rdap_level_0',
+        'icann_rdap_response_profile_0',
+        'icann_rdap_response_profile_1',
+        'icann_rdap_technical_implementation_guide_0',
+        'icann_rdap_technical_implementation_guide_1',
+    ];
+
     // Set the descriptions and links for the help section
     $helpNotices = [
         "description" => [
@@ -446,7 +540,7 @@ function handleHelpQuery($request, $response, $pdo, $c, $adapter) {
 
     // Construct the RDAP response for help query
     $rdapResponse = [
-        "rdapConformance" => rdapConformance($adapter),
+        "rdapConformance" => $rdapConformance,
         "notices" => [
             $helpNotices,
             $termsOfService

@@ -19,8 +19,6 @@ use Monolog\Logger;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\RotatingFileHandler;
 use Monolog\Formatter\LineFormatter;
-use Registrar\RDAP\RdapInterface;
-use Registrar\RDAP\RdapQueryProfile;
 
 /**
  * Sets up and returns a Logger instance.
@@ -189,83 +187,4 @@ function rdapEmailOrContactUriProp(?string $email, array $c, string $domain): ar
 function rdapIfNotMinData(array $c, array $items): array
 {
     return empty($c['minimum_data']) ? $items : [];
-}
-
-function normalizeRdapDomain(RdapInterface $adapter, string $domain): string
-{
-    if ($adapter instanceof RdapQueryProfile) {
-        return $adapter->normalizeDomain($domain)
-            ?? throw new InvalidArgumentException('Invalid domain name', 400);
-    }
-
-    $domain = strtolower(trim($domain));
-    if ($domain === '') {
-        throw new InvalidArgumentException('Please enter a domain name', 400);
-    }
-    if (strlen($domain) > 68) {
-        throw new InvalidArgumentException('Domain name is too long', 400);
-    }
-    if (!mb_detect_encoding($domain, 'ASCII', true)) {
-        $domain = idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46);
-        if ($domain === false) {
-            throw new InvalidArgumentException('Domain conversion to Punycode failed', 400);
-        }
-    }
-    if (!preg_match('/^(?:(xn--[a-zA-Z0-9-]{1,63}|[a-zA-Z0-9-]{1,63})\.){1,3}(xn--[a-zA-Z0-9-]{2,63}|[a-zA-Z]{2,63})$/', $domain)) {
-        throw new InvalidArgumentException('Domain name invalid format', 404);
-    }
-
-    return $domain;
-}
-
-function rdapConformance(
-    RdapInterface $adapter,
-    bool $domainResponse = false,
-    bool $minimumData = false
-): array {
-    if ($adapter instanceof RdapQueryProfile) {
-        return $adapter->getRdapConformance();
-    }
-
-    if ($domainResponse) {
-        return [
-            'rdap_level_0',
-            'icann_rdap_response_profile_1',
-            'icann_rdap_technical_implementation_guide_1',
-            ...($minimumData ? ['redacted'] : []),
-        ];
-    }
-
-    return [
-        'rdap_level_0',
-        'icann_rdap_response_profile_0',
-        'icann_rdap_response_profile_1',
-        'icann_rdap_technical_implementation_guide_0',
-        'icann_rdap_technical_implementation_guide_1',
-    ];
-}
-
-function rdapDomainEvents(array $domain): array
-{
-    if (isset($domain['events']) && is_array($domain['events'])) {
-        return $domain['events'];
-    }
-
-    $events = [
-        ['eventAction' => 'registration', 'eventDate' => $domain['crdate']],
-        ['eventAction' => 'expiration', 'eventDate' => $domain['exdate']],
-        ['eventAction' => 'registrar expiration', 'eventDate' => $domain['exdate']],
-        ['eventAction' => 'last update of RDAP database', 'eventDate' => (new DateTime())->format('Y-m-d\TH:i:s.v\Z')],
-    ];
-
-    foreach (['update' => 'last changed', 'trdate' => 'transfer'] as $field => $action) {
-        if (!empty($domain[$field])) {
-            $events[] = [
-                'eventAction' => $action,
-                'eventDate' => (new DateTime($domain[$field]))->format('Y-m-d\TH:i:s.v\Z'),
-            ];
-        }
-    }
-
-    return $events;
 }

@@ -22,73 +22,89 @@ use Swoole\Database\PDOProxy;
 
 require_once dirname(__DIR__, 3) . '/shared/OneDomainLookup.php';
 
-final class ONE implements RdapInterface, RdapQueryProfile
+final class ONE implements RdapRequestHandler
 {
-    public function normalizeDomain(string $domain): ?string
+    public function handleRdapRequest(PDOProxy $pdo, string $path, array $config): array
     {
-        return OneDomainLookup::normalize($domain);
-    }
-
-    public function getRdapConformance(): array
-    {
-        return ['rdap_level_0'];
-    }
-
-    public function isValidTLD(PDOProxy $pdo, string $tld): bool
-    {
-        // ONE uses exact inventory matches across all registrable suffixes.
-        return true;
-    }
-
-    public function getDomainByName(PDOProxy $pdo, string $domain): ?array
-    {
-        $record = OneDomainLookup::find($pdo, $domain);
-        if ($record === null) {
-            return null;
+        $data = ['rdapConformance' => ['rdap_level_0']];
+        if ($path === '/help') {
+            return ['status' => 200, 'body' => $data + ['notices' => [$this->termsNotice($config)]]];
+        }
+        if (!preg_match('#^/domain/([^/?]+)#', $path, $matches)) {
+            return ['status' => 404, 'body' => $data + ['errorCode' => 404, 'title' => 'Not Found']];
         }
 
-        $record['events'] = [];
+        $domain = OneDomainLookup::normalize(urldecode($matches[1]));
+        if ($domain === null) {
+            return ['status' => 400, 'body' => $data + ['errorCode' => 400, 'title' => 'Invalid domain name']];
+        }
+
+        $record = OneDomainLookup::find($pdo, $domain);
+        if ($record === null) {
+            return ['status' => 404, 'body' => $data + ['errorCode' => 404, 'title' => 'Not Found']];
+        }
+
+        $url = rtrim($config['rdap_url'], '/') . '/domain/' . $domain;
+        $data += [
+            'objectClassName' => 'domain',
+            'ldhName' => $domain,
+            'entities' => [$this->registrarEntity($config)],
+            'links' => [['value' => $url, 'rel' => 'self', 'href' => $url, 'type' => 'application/rdap+json']],
+            'notices' => [$this->termsNotice($config)],
+        ];
         if ($record['domain_expires_on'] !== null) {
-            $record['events'][] = [
+            $data['events'] = [[
                 'eventAction' => 'expiration',
                 'eventDate' => $record['domain_expires_on'] . 'T00:00:00Z',
-            ];
-            $record['remarks'] = [[
+            ]];
+            $data['remarks'] = [[
                 'title' => 'Registry expiry date',
                 'description' => ['The source stores only a calendar date. The time in this event is a placeholder.'],
             ]];
         }
 
-        return $record;
+        return ['status' => 200, 'body' => $data];
     }
 
-    public function getContacts(PDOProxy $pdo, string $domain, array $domainDetails): array
+    private function registrarEntity(array $config): array
     {
-        return [];
+        $iana = (string)$config['registrar_iana'];
+        $root = rtrim($config['rdap_url'], '/') . '/';
+
+        return [
+            'objectClassName' => 'entity',
+            'handle' => $iana,
+            'publicIds' => [['identifier' => $iana, 'type' => 'IANA Registrar ID']],
+            'roles' => ['registrar'],
+            'vcardArray' => ['vcard', [
+                ['version', new \stdClass(), 'text', '4.0'],
+                ['fn', new \stdClass(), 'text', $config['registrar_name']],
+            ]],
+            'entities' => [[
+                'objectClassName' => 'entity',
+                'roles' => ['abuse'],
+                'vcardArray' => ['vcard', [
+                    ['version', new \stdClass(), 'text', '4.0'],
+                    ['fn', new \stdClass(), 'text', $config['registrar_name']],
+                    ['tel', ['type' => ['voice']], 'uri', 'tel:' . $config['abuse_phone']],
+                    ['email', new \stdClass(), 'text', $config['abuse_email']],
+                ]],
+            ]],
+            'links' => [['value' => $root, 'rel' => 'about', 'href' => $config['registrar_url']]],
+        ];
     }
 
-    public function getDomainStatuses(PDOProxy $pdo, int $domainId): array
+    private function termsNotice(array $config): array
     {
-        return [];
-    }
-
-    public function getNameservers(array $domain): array
-    {
-        return [];
-    }
-
-    public function getDNSSEC(PDOProxy $pdo, int $domainId): array
-    {
-        return [];
-    }
-
-    public function mapContactToVCard(array $contact, string $role, array $config, string $domain): array
-    {
-        return [];
-    }
-
-    public function getDomainHandle(array $domain): string
-    {
-        return '';
+        return [
+            'title' => 'Terms of Service',
+            'description' => ['See the registrar’s terms of service for the use of registration data.'],
+            'links' => [[
+                'value' => $config['rdap_url'],
+                'rel' => 'terms-of-service',
+                'href' => $config['registry_url'],
+                'type' => 'text/html',
+            ]],
+        ];
     }
 }

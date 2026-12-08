@@ -58,17 +58,12 @@ if (!($escrowGenerator instanceof EscrowInterface)) {
 }
 
 // Generate the escrow deposits
-$spec = (int)($config['escrow']['specification'] ?? 0);
+$spec = $config['escrow']['specification'] ?? null;
 
-if ($spec === 2025 && ($config['escrow']['upload'] ?? '') !== 'native') {
-    $log->error('Escrow specification 2025 requires native upload mode.');
-    exit(1);
-}
-
-if ($spec === 2007) {
+if ((int)$spec === 2007) {
     $escrowGenerator->generateFull();
     $escrowGenerator->generateHDL();
-} elseif (in_array($spec, [2024, 2025], true)) {
+} elseif ((int)$spec === 2024 || ((int)$spec === 2025 && ($config['escrow']['upload'] ?? '') === 'native')) {
     $log->info('RDE CSV generation started.', [
         'backend' => $config['escrow']['backend'],
         'ianaID' => $config['escrow']['ianaID'],
@@ -76,7 +71,7 @@ if ($spec === 2007) {
     $escrowGenerator->generateRDE($config['escrow']['ianaID']);
     $log->info('RDE CSV generation finished.');
 } else {
-    $log->error("Error: Escrow specification must be 2007, 2024 or 2025.");
+    $log->error("Error: Escrow specification must be 2007, 2024, or 2025 with native upload.");
     exit(1);
 }
 

@@ -25,7 +25,7 @@ use RuntimeException;
 
 class PlatformFactory
 {
-    public static function create(string $backend): RdapInterface
+    public static function create(string $backend): RdapInterface|RdapRequestHandler
     {
         return match (strtolower($backend)) {
             'foss', 'fossbilling' => new FOSS(),

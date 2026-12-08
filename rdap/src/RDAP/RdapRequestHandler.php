@@ -17,11 +17,11 @@
 
 namespace Registrar\RDAP;
 
-/** Optional query validation and conformance for an RDAP driver. */
-interface RdapQueryProfile
-{
-    public function normalizeDomain(string $domain): ?string;
+use Swoole\Database\PDOProxy;
 
-    /** @return list<string> */
-    public function getRdapConformance(): array;
+/** Request-level contract for an RDAP driver. */
+interface RdapRequestHandler
+{
+    /** @return array{status: int, body: array} */
+    public function handleRdapRequest(PDOProxy $pdo, string $path, array $config): array;
 }
