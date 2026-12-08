@@ -105,6 +105,9 @@ If you find Namingo Registrar useful, consider donating:
 
 Namingo Registrar is licensed under the MIT License.
 
+Copyright is held by Association NAMINGO and the respective
+Namingo contributors.
+
 ### Third-Party Software
 
 For DENIC escrow, Namingo Registrar requires the separately installed [escrow-rde-client](https://gitlab.com/team-escrow/escrow-rde-client), licensed under the [LGPL-3.0](https://www.gnu.org/licenses/lgpl-3.0.html).
