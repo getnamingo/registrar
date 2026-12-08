@@ -687,7 +687,7 @@ Edit:
 
 Configure:
 
-- Database connection and selected `backend` (`foss`, `whmcs`, `loom`, or `custom`).
+- Database connection and selected `backend` (`foss`, `whmcs`, `loom`, `one`, or `custom`).
 - `registrar_name`, `registrar_iana`, and `registrar_url`.
 - `rdap_url`, `registry_url`, and `registrar_whois`.
 - `abuse_email` and `abuse_phone`.
@@ -722,6 +722,46 @@ systemctl status whois.service
 ```
 
 Test RDAP using a domain actually sponsored by the registrar. Validate public responses against the current ICANN gTLD RDAP Profile.
+
+### 7.3. ONE backend
+
+For [Namingo ONE](https://github.com/getnamingo/reseller) running with
+`PLATFORM_MODE=registrar`, set `'backend' => 'one'` in the WHOIS and RDAP
+configs. Set `db_host`, `db_port`, and `db_database` to the ONE database
+(`DB_HOST`, `DB_PORT`, and `DB_NAME` in the ONE environment). Use a dedicated
+database account with the following column-level grants. This example assumes
+ONE's default database name and a local TCP connection.
+
+```sql
+CREATE USER 'one_rdds'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-strong-password';
+GRANT SELECT (id) ON namingo_api.registries TO 'one_rdds'@'127.0.0.1';
+GRANT SELECT (registry_id, object_type, object_name, active, domain_state, domain_expires_on)
+    ON namingo_api.object_ownership TO 'one_rdds'@'127.0.0.1';
+```
+
+Set `db_username` and `db_password` in both service configs to the new
+account and configure your registrar identity and abuse contact details.
+Restart the services and query a known active domain.
+
+```bash
+systemctl restart whois.service rdap.service
+whois -h whois.example.com example.com
+curl -fsS https://rdap.example.com/domain/example.com
+```
+
+Both services look up the domain by its full name and return a result only
+when ONE has exactly one active, non-deleted ownership record. They publish
+the domain name, configured registrar and abuse details, and the registry
+expiry date when available. RDAP represents the calendar date with a
+midnight UTC placeholder and describes this in the response. Lookups use the
+current ONE schema and make no live registry requests.
+
+The current ONE schema lacks a public registration data snapshot. Registry
+object IDs, creation and change dates, EPP statuses, delegated nameservers,
+DNSSEC and registrant contact data are absent from the public responses.
+Supporting the gTLD RDAP profile also requires full registry expiry timestamps
+and policy-filtered registrant entities, including a contact URI or relay email
+where applicable. The ONE driver advertises base RDAP conformance.
 
 ## 8. Configure ERRP DNS Interruption
 

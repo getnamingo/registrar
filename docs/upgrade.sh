@@ -930,6 +930,7 @@ copy_component automation
 copy_component bin
 copy_component whois
 copy_component rdap
+copy_component shared
 copy_component tests
 copy_component docs
 
