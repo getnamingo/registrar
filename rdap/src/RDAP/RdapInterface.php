@@ -27,6 +27,8 @@ interface RdapInterface {
 
     /**
      * Retrieves domain information by full domain name (e.g., example.tld).
+     * The row may omit id when no numeric key is available. It may supply an
+     * events array instead of the default date columns, plus optional remarks.
      */
     public function getDomainByName(PDOProxy $pdo, string $domain): ?array;
 

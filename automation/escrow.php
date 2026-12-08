@@ -18,7 +18,6 @@
 declare(strict_types=1);
 
 use Registrar\Escrow\EscrowInterface;
-use Registrar\Escrow\ONE;
 use Registrar\Escrow\Submission;
 
 date_default_timezone_set('UTC');
@@ -41,9 +40,7 @@ try {
 }
 
 // Determine full class name with namespace
-$backend = (string)$config['escrow']['backend'];
-$isOne = strcasecmp(trim($backend), 'ONE') === 0;
-$backendClassName = $isOne ? ONE::class : 'Registrar\\Escrow\\' . $backend;
+$backendClassName = 'Registrar\\Escrow\\' . $config['escrow']['backend'];
 
 // Check if class exists
 if (!class_exists($backendClassName)) {
@@ -61,17 +58,17 @@ if (!($escrowGenerator instanceof EscrowInterface)) {
 }
 
 // Generate the escrow deposits
-$spec = $config['escrow']['specification'] ?? null;
+$spec = (int)($config['escrow']['specification'] ?? 0);
 
-if ($isOne && ((int)$spec !== 2025 || ($config['escrow']['upload'] ?? '') !== 'native')) {
-    $log->error('ONE escrow requires native upload mode and specification 2025.');
+if ($spec === 2025 && ($config['escrow']['upload'] ?? '') !== 'native') {
+    $log->error('Escrow specification 2025 requires native upload mode.');
     exit(1);
 }
 
-if ((int)$spec === 2007) {
+if ($spec === 2007) {
     $escrowGenerator->generateFull();
     $escrowGenerator->generateHDL();
-} elseif ((int)$spec === 2024 || $isOne) {
+} elseif (in_array($spec, [2024, 2025], true)) {
     $log->info('RDE CSV generation started.', [
         'backend' => $config['escrow']['backend'],
         'ianaID' => $config['escrow']['ianaID'],
@@ -79,7 +76,7 @@ if ((int)$spec === 2007) {
     $escrowGenerator->generateRDE($config['escrow']['ianaID']);
     $log->info('RDE CSV generation finished.');
 } else {
-    $log->error("Error: Escrow specification must be 2007 or 2024.");
+    $log->error("Error: Escrow specification must be 2007, 2024 or 2025.");
     exit(1);
 }
 
@@ -162,11 +159,6 @@ if (($config['escrow']['upload'] ?? '') !== 'native') {
     exit($exitCode);
 } else {
     try {
-        if ($isOne) {
-            $config['escrow']['hdl'] = '';
-            $config['escrow']['rdeHeaders']['full'] = ONE::HEADER;
-            $config['escrow']['rdeRequireOrganization'] = true;
-        }
         $submission = new Submission($config['escrow'], $log);
         $submission->run(Submission::options([]));
 

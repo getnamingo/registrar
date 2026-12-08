@@ -765,7 +765,19 @@ where applicable. The ONE driver advertises base RDAP conformance.
 
 For standalone ONE escrow, point `automation/config.php` at the ONE database
 and set `escrow.backend` to `ONE`, `escrow.specification` to `2025`, and
-`escrow.upload` to `native`. Use a dedicated account with `SELECT` on
+`escrow.upload` to `native`. Set the following in the `escrow` array to match
+the inline contact columns registered with your escrow agent.
+
+```php
+'hdl' => '',
+'rdeRequireOrganization' => true,
+'rdeHeaders' => ['full' => [
+    'domain', 'expiration-date', 'iana', 'rt-name', 'rt-street', 'rt-city',
+    'rt-state', 'rt-zip', 'rt-country', 'rt-phone', 'rt-email', 'rt-org',
+]],
+```
+
+Use a dedicated account with `SELECT` on
 `one_escrow_domains`. The view must enumerate every in-scope registration
 from the ownership inventory, with a row even when its contact snapshot
 is missing. The exporter rejects missing registration data and duplicate
