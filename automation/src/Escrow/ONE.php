@@ -34,7 +34,7 @@ final class ONE implements EscrowInterface
 
     public function generateFull(): void
     {
-        throw new LogicException('ONE requires native RDE 2025 escrow.');
+        throw new LogicException('ONE uses escrow specification 2024.');
     }
 
     public function generateHDL(): void

@@ -63,7 +63,7 @@ $spec = $config['escrow']['specification'] ?? null;
 if ((int)$spec === 2007) {
     $escrowGenerator->generateFull();
     $escrowGenerator->generateHDL();
-} elseif ((int)$spec === 2024 || ((int)$spec === 2025 && ($config['escrow']['upload'] ?? '') === 'native')) {
+} elseif ((int)$spec === 2024) {
     $log->info('RDE CSV generation started.', [
         'backend' => $config['escrow']['backend'],
         'ianaID' => $config['escrow']['ianaID'],
@@ -71,7 +71,7 @@ if ((int)$spec === 2007) {
     $escrowGenerator->generateRDE($config['escrow']['ianaID']);
     $log->info('RDE CSV generation finished.');
 } else {
-    $log->error("Error: Escrow specification must be 2007, 2024, or 2025 with native upload.");
+    $log->error("Error: Escrow specification must be 2007 or 2024.");
     exit(1);
 }
 

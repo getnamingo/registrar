@@ -764,9 +764,9 @@ and policy-filtered registrant entities, including a contact URI or relay email
 where applicable. The ONE driver advertises base RDAP conformance.
 
 For standalone ONE escrow, point `automation/config.php` at the ONE database
-and set `escrow.backend` to `ONE`, `escrow.specification` to `2025`, and
-`escrow.upload` to `native`. Set the following in the `escrow` array to match
-the inline contact columns registered with your escrow agent.
+and set `escrow.backend` to `ONE` and `escrow.specification` to `2024`.
+For native submission, set `escrow.upload` to `native` and configure the
+inline contact columns registered with your escrow agent.
 
 ```php
 'hdl' => '',
