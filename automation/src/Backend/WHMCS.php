@@ -722,9 +722,13 @@ final class WHMCS extends AbstractDriver
         $registrar = \getRegistryExtensionByTld($tld);
 
         try {
-            $stmt = $this->pdo->prepare(
-                'SELECT DISTINCT registrar FROM tbldomains WHERE domain = :domain'
-            );
+            $stmt = $this->pdo->prepare("
+                SELECT DISTINCT registrar
+                FROM tbldomains
+                WHERE domain = :domain
+                  AND status <> 'Cancelled'
+                  AND TRIM(registrar) <> ''
+            ");
             $stmt->execute(['domain' => rtrim($domain, '.')]);
             $modules = $stmt->fetchAll(PDO::FETCH_COLUMN);
             if (count($modules) !== 1 || trim((string)$modules[0]) === '') {
