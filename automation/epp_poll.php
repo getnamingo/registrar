@@ -18,7 +18,6 @@
 declare(strict_types=1);
 
 use Registrar\Backend\DriverFactory;
-use Registrar\Backend\ONE;
 
 date_default_timezone_set('UTC');
 
@@ -270,7 +269,6 @@ foreach ($registries as $eppConfig) {
         . '|' . strtolower((string)($eppConfig['config']['host'] ?? ''))
         . '|' . (int)($eppConfig['config']['port'] ?? 700)
         . '|' . $recipient
-        . (isset($eppConfig['registry_id']) ? '|' . $eppConfig['registry_id'] : '')
     );
 
     try {
@@ -317,7 +315,6 @@ foreach ($registries as $eppConfig) {
                 'epp' => [
                     'registry' => $registry,
                     'registrar_id' => $registrarId,
-                    ...(isset($eppConfig['registry_id']) ? ['registry_id' => $eppConfig['registry_id']] : []),
                     'account_key' => $accountKey,
                     'host' => (string)($eppConfig['config']['host'] ?? ''),
                     'port' => (int)($eppConfig['config']['port'] ?? 700),
@@ -358,9 +355,7 @@ foreach ($registries as $eppConfig) {
                     );
                 }
 
-                $metadata['epp']['event'] = $driver instanceof ONE
-                    && !$driver->includesTransferDomain(normalizePollDomain((string)$poll['domain']))
-                    ? 'domain_transfer_out_of_scope' : 'domain_transfer';
+                $metadata['epp']['event'] = 'domain_transfer';
                 $metadata['epp']['transfer'] = array_merge(
                     $transfer,
                     ['our_role' => $ourRole]

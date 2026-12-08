@@ -51,7 +51,7 @@ $config = array(
         ],
     ),
     'escrow' => array(
-        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM, ONE. Custom class names are also supported.
+        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM. ONE is available for standalone escrow.
         'full' => '/opt/registrar/escrow/full.csv',
         'hdl'  => '/opt/registrar/escrow/hdl.csv',
 
@@ -77,17 +77,6 @@ $config = array(
         'sshPrivateKeyPassword' => 'sshPrivateKeyPassword',
         // 'sshHostPublicKeyPath' => 'examples/keys/denic.hostkey',
     ),
-    'one' => [
-        'tlds' => [], // Explicit gTLD scope, for example ['com', 'net'].
-        'poll_accounts' => [
-            // Key each entry by the ONE registry UUID. Use one poll consumer per EPP account.
-            // 'registry-uuid' => ['registrar' => 'generic', 'config' => [
-            //     'host' => 'epp.example.com', 'clid' => 'example', 'pw' => getenv('ONE_EPP_PASSWORD'),
-            //     'local_cert' => '/path/to/client.crt', 'local_pk' => '/path/to/client.key',
-            //     'verify_peer' => true,
-            // ]],
-        ],
-    ],
     'host' => 'epp.example.com',
     'port' => 700,
     'username' => 'epp_username',

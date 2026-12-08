@@ -19,7 +19,6 @@ namespace Registrar\Escrow;
 
 use LogicException;
 use PDO;
-use Registrar\One\RegistrationData;
 use RuntimeException;
 
 final class ONE implements EscrowInterface
@@ -29,21 +28,18 @@ final class ONE implements EscrowInterface
         'rt-zip', 'rt-country', 'rt-phone', 'rt-email', 'rt-org',
     ];
 
-    public function __construct(
-        private PDO $pdo,
-        private string $full,
-        private array $config,
-    ) {
+    public function __construct(private PDO $pdo, private string $full, string $hdl)
+    {
     }
 
     public function generateFull(): void
     {
-        throw new LogicException('ONE escrow uses the native RDE 2025 CSV format.');
+        throw new LogicException('ONE requires native RDE 2025 escrow.');
     }
 
     public function generateHDL(): void
     {
-        throw new LogicException('ONE escrow includes registrant data in its RDE 2025 CSV.');
+        throw new LogicException('ONE includes registrant data in the full CSV.');
     }
 
     public function generateRDE(int $ianaID): void
@@ -52,53 +48,48 @@ final class ONE implements EscrowInterface
             throw new RuntimeException('ONE escrow requires a positive registrar IANA ID.');
         }
 
-        $source = new RegistrationData($this->pdo, $this->config);
+        $rows = $this->pdo->query("
+            SELECT domain_name, DATE_FORMAT(registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ'),
+                   registrant_name, registrant_street, registrant_city, registrant_state,
+                   registrant_postal_code, registrant_country, registrant_phone, registrant_email,
+                   registrant_organization
+            FROM one_escrow_domains
+            ORDER BY domain_name
+        ");
+
         $directory = dirname($this->full);
-        if (!is_dir($directory) || !is_writable($directory)) {
-            throw new RuntimeException('The ONE escrow output directory must exist and be writable.');
-        }
-        $temporary = tempnam($directory, '.one-rde-');
-        if ($temporary === false) {
-            throw new RuntimeException('Could not create ONE escrow output.');
+        if (!is_dir($directory) || !is_writable($directory) || ($temporary = tempnam($directory, '.one-rde-')) === false) {
+            throw new RuntimeException('Could not create the ONE escrow output in its configured directory.');
         }
 
         $file = null;
         try {
-            if (!chmod($temporary, 0600) || ($file = fopen($temporary, 'wb')) === false
-                || fputcsv($file, self::HEADER, ',', '"', '', "\r\n") === false) {
-                throw new RuntimeException('Could not open or write the ONE escrow file.');
+            $file = fopen($temporary, 'wb');
+            if ($file === false || fputcsv($file, self::HEADER, ',', '"', '', "\r\n") === false) {
+                throw new RuntimeException('Could not write the ONE escrow header.');
             }
 
-            $rows = 0;
-            foreach ($source->registrations(includeDeleted: true) as $row) {
-                $required = ['registrant_name', 'registrant_street', 'registrant_city',
-                    'registrant_country', 'registrant_phone', 'registrant_email'];
-                foreach ($required as $field) {
-                    if (trim($row[$field]) === '') {
-                        throw new RuntimeException("Missing {$field} for {$row['domain_name']}.");
-                    }
+            $previous = null;
+            while ($row = $rows->fetch(PDO::FETCH_NUM)) {
+                $domain = $row[0];
+                if ($domain === $previous || array_intersect([null, ''], [$row[1], $row[2], $row[3], $row[4], $row[7], $row[8], $row[9]])) {
+                    throw new RuntimeException("ONE escrow data is incomplete or ambiguous for {$domain}.");
                 }
-                $record = [
-                    $row['domain_name'], str_replace(' ', 'T', substr($row['expires_at'], 0, 19)) . 'Z', $ianaID,
-                    $row['registrant_name'], $row['registrant_street'], $row['registrant_city'],
-                    $row['registrant_state'], $row['registrant_postal_code'], $row['registrant_country'],
-                    $row['registrant_phone'], $row['registrant_email'], $row['registrant_organization'],
-                ];
-                if (fputcsv($file, $record, ',', '"', '', "\r\n") === false) {
-                    throw new RuntimeException('Writing the ONE escrow file failed.');
+
+                array_splice($row, 2, 0, [$ianaID]);
+                if (fputcsv($file, $row, ',', '"', '', "\r\n") === false) {
+                    throw new RuntimeException('Could not write the ONE escrow file.');
                 }
-                if (++$rows >= 1_000_000 || ftell($file) > Submission::MAX_FILE) {
-                    throw new RuntimeException('ONE escrow inventory exceeds the single-file RDE limit.');
-                }
+                $previous = $domain;
             }
 
-            if ($rows === 0 || !fflush($file)) {
-                throw new RuntimeException('ONE escrow requires a non-empty complete deposit.');
+            if ($previous === null || !fflush($file)) {
+                throw new RuntimeException('ONE escrow needs a non-empty, complete export.');
             }
-            $closed = fclose($file);
+            fclose($file);
             $file = null;
-            if (!$closed || !rename($temporary, $this->full)) {
-                throw new RuntimeException('Publishing the ONE escrow file failed.');
+            if (!rename($temporary, $this->full)) {
+                throw new RuntimeException('Could not publish the ONE escrow file.');
             }
         } finally {
             if (is_resource($file)) {
