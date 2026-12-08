@@ -783,8 +783,43 @@ Use a dedicated account with `SELECT` on
 from the ownership inventory, with a row even when its contact snapshot
 is missing. The exporter rejects missing registration data and duplicate
 names. The view's columns are listed in the ONE escrow driver's query.
-Schedule `automation/escrow.php` directly for ONE. ONE handles its application
-workflows and lifecycle jobs.
+For ONE, schedule the jobs you use individually. The automation backend
+supports registration data reminders (`wdrp.php`), EPP polling
+(`epp_poll.php`) and losing-registrar FOA delivery (`transfer_notify.php`).
+ONE handles its application workflows and lifecycle jobs.
+
+For reminders, the private `one_registration_feed` needs a stable numeric
+`automation_id` and `creation_date`. The driver reads the optional
+`status`, `nameservers`, and `secureDNS` keys from `public_rdds`.
+Both reminders and FOA use the gTLD scope set by `registry_tlds.escrow_required`.
+The existing notification store is used with the table name
+`one_registrar_notifications`. Keep it private and grant the automation
+account read/write access to that table and read access to its source data.
+
+```sql
+ALTER TABLE one_registration_feed
+    ADD COLUMN IF NOT EXISTS automation_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE,
+    ADD COLUMN IF NOT EXISTS creation_date DATETIME(6) NULL;
+
+CREATE TABLE IF NOT EXISTS one_registrar_notifications (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    domain_id BIGINT UNSIGNED NULL,
+    domain VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    type VARCHAR(40) NOT NULL,
+    recipient VARCHAR(255) NOT NULL,
+    subject VARCHAR(255) NOT NULL,
+    body MEDIUMTEXT NOT NULL,
+    metadata JSON NOT NULL,
+    sent_at DATETIME(6) NOT NULL,
+    INDEX one_notice_domain (domain_id, type, sent_at),
+    INDEX one_notice_type (type, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
+Configure each poll account under `one.poll_accounts`, keyed by its ONE
+registry UUID. Supply a unique positive `registrar_id`, the EPP profile as
+`registrar`, and the usual EPP account settings as `config`. The poll and
+transfer jobs use those settings to match a persisted event to its registry.
 
 ## 8. Configure ERRP DNS Interruption
 

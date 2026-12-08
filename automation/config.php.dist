@@ -51,7 +51,7 @@ $config = array(
         ],
     ),
     'escrow' => array(
-        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM. ONE is available for standalone escrow.
+        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM, ONE.
         'full' => '/opt/registrar/escrow/full.csv',
         'hdl'  => '/opt/registrar/escrow/hdl.csv',
 
