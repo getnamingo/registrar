@@ -61,19 +61,25 @@ $addJob = static function (string $name, string $command, string $schedule) use 
 };
 
 $php = escapeshellarg(PHP_BINARY);
+$isOne = strcasecmp(trim((string)($config['escrow']['backend'] ?? '')), 'ONE') === 0;
 
-// Compliance jobs are mandatory
 $addJob('escrow', $php . ' /opt/registrar/automation/escrow.php', '0 17 * * 5');
-$addJob('epp-poll', $php . ' /opt/registrar/automation/epp_poll.php', '*/5 * * * *');
-$addJob('transfer-notify', $php . ' /opt/registrar/automation/transfer_notify.php', '*/5 * * * *');
-$addJob(
-    'restored-names-accuracy',
-    $php . ' /opt/registrar/automation/restored_names_accuracy.php',
-    '*/5 * * * *'
-);
+if (!$isOne || !empty($config['one']['poll_accounts'])) {
+    $addJob('epp-poll', $php . ' /opt/registrar/automation/epp_poll.php', '*/5 * * * *');
+    $addJob('transfer-notify', $php . ' /opt/registrar/automation/transfer_notify.php', '*/5 * * * *');
+}
+if (!$isOne) {
+    $addJob(
+        'restored-names-accuracy',
+        $php . ' /opt/registrar/automation/restored_names_accuracy.php',
+        '*/5 * * * *'
+    );
+}
 
 if ($cronJobConfig['tools']) {
     $addJob('wdrp', $php . ' /opt/registrar/automation/wdrp.php', '0 0 * * *');
+}
+if ($cronJobConfig['tools'] && !$isOne) {
     $addJob('validation', $php . ' /opt/registrar/automation/validation.php', '*/15 * * * *');
     $addJob('errp-notify', $php . ' /opt/registrar/automation/errp_notify.php', '0 1 * * *');
     $addJob('errp-dns', $php . ' /opt/registrar/automation/errp_dns.php', '*/5 * * * *');

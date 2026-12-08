@@ -192,6 +192,7 @@ try {
                     'body' => $email['body'],
                     'sent_at' => gmdate('Y-m-d H:i:s'),
                     'metadata' => [
+                        'notice_year' => $noticeYear,
                         'creation_date' => $creationDate,
                         'html' => $email['html'],
                         'correction_url' => $correctionUrl,

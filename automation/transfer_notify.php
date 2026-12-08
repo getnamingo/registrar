@@ -27,6 +27,7 @@
 declare(strict_types=1);
 
 use Registrar\Backend\DriverFactory;
+use Registrar\Backend\ONE;
 use Registrar\Backend\DriverInterface;
 
 date_default_timezone_set('UTC');
@@ -109,7 +110,9 @@ function processTransferNotifications(
                 continue;
             }
 
-            $registrant = $driver->getTransferRegistrant($domain);
+            $registrant = $driver instanceof ONE
+                ? $driver->getTransferRegistrant($domain, (string)($metadata['epp']['registry_id'] ?? ''))
+                : $driver->getTransferRegistrant($domain);
 
             if ($registrant === null) {
                 $log->error(

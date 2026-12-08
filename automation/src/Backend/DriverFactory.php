@@ -34,6 +34,7 @@ final class DriverFactory
             'FOSS' => FOSS::class,
             'WHMCS' => WHMCS::class,
             'LOOM' => LOOM::class,
+            'ONE' => ONE::class,
             'CUSTOM' => Custom::class,
         ];
 

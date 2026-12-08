@@ -615,7 +615,7 @@ The DENIC setup is covered in Section 1. The following options in the `escrow` a
 
 | Setting | Description |
 |---|---|
-| `backend` | Data backend: `FOSS`, `WHMCS`, `LOOM`, or a custom driver |
+| `backend` | Data backend: `FOSS`, `WHMCS`, `LOOM`, `ONE`, or a custom driver |
 | `full` / `hdl` | Intermediate escrow CSV paths |
 | `upload` | `native` for PHP submission; omitted for the legacy Go client |
 | `ianaID` | Your registrar IANA ID |
@@ -663,7 +663,7 @@ The remaining options are:
 | `cron_tools` | Enables policy and maintenance jobs, including validation, WDRP, ERRP, URS, and domain purging |
 | `cron_backup` | Enables automated phpBU backups |
 
-Keep `cron_tools` enabled for a production ICANN registrar. Escrow, EPP polling, transfer notifications, and Restored Names Accuracy run independently of this option.
+Keep `cron_tools` enabled for a production ICANN registrar. Escrow, EPP polling, transfer notifications, and Restored Names Accuracy run independently of this option on the existing billing backends. See [ONE automation](#67-one-automation) for the ONE schedule.
 
 Set `cron_backup` to `true` after completing Section 2.
 
@@ -672,6 +672,52 @@ Check scheduler activity and errors:
 ```bash
 tail -n 100 /var/log/namingo/cron.log
 ```
+
+### 6.7. ONE automation
+
+Use `'backend' => 'ONE'` in the `escrow` array of
+`/opt/registrar/automation/config.php` and point its `db` settings at ONE.
+Set `one.tlds` to the complete set of gTLDs for this registrar installation.
+For escrow, set `'specification' => 2025`, `'upload' => 'native'`, a positive
+`ianaID`, and a dedicated private CSV output path in `full`. Register the
+inline CSV header from the ONE exporter with your escrow agent.
+
+Apply [the ONE automation schema](../automation/sql/one.sql) after ONE's
+normal schema migration. A trusted publisher must backfill and maintain
+`one_registrar_domains` for every in-scope registration. These rows require
+the current registration owner, the registry creation timestamp, the **registrar
+registration expiration timestamp** in UTC, and the actual registrant's
+contact data. Keep them current on registration, renewal, transfer, restoration,
+and contact changes. Populate the status, nameserver, and DNSSEC fields for
+registration data reminders. The current ONE application does not publish
+these rows. Sites offering privacy or proxy registrations also need an escrow
+export for the applicable customer data.
+
+Give the automation account `SELECT` on `registries.id` and
+`object_ownership` columns `registry_id`, `object_type`, `object_name`,
+`reseller_id`, `active`, and `domain_state`. Give it `SELECT` on
+`one_registrar_domains` and `SELECT`, `INSERT`, and `UPDATE` on
+`one_registrar_notifications`. Keep these grants separate from the public
+WHOIS and RDAP account. Use a separate account for the snapshot publisher.
+
+The ONE schedule runs escrow and, with `cron_tools` enabled, annual
+registration data reminders. Escrow checks the active ownership inventory,
+including locally retained redemption records, for complete data before
+allowing submission. It produces one CSV and fails if the file would exceed
+the native validator's per-file limits.
+
+To enable losing-registrar FOA emails, configure `one.poll_accounts`
+using the ONE registry UUID for each account as shown in `config.php.dist`.
+The registrar scheduler consumes the registry's EPP poll queue, stores its
+events and delivery evidence, and uses the private registrant record for the
+same registry and domain. Give each EPP account a single poll consumer.
+ONE's own transfer discovery and approve/reject actions continue through
+its job ledger.
+
+ONE already sends account-level renewal and expiry reminders and cleans up
+deleted registrations in its own worker. The ONE automation schedule leaves
+those jobs with ONE. Registrant verification, Restored Names Accuracy, ERRP
+DNS interruption, and URS ticket creation still require ONE integrations.
 
 ## 7. Configure RDAP and WHOIS
 

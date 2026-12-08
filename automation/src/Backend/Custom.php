@@ -46,6 +46,16 @@ class Custom extends AbstractDriver
         throw $this->notImplemented(__FUNCTION__);
     }
 
+    public function hasRdrpNotification(int $domainId, int $year): bool
+    {
+        throw $this->notImplemented(__FUNCTION__);
+    }
+
+    public function storeRdrpNotification(array $data): void
+    {
+        throw $this->notImplemented(__FUNCTION__);
+    }
+
     public function getValidationEmailRows(): array
     {
         throw $this->notImplemented(__FUNCTION__);
@@ -144,8 +154,8 @@ class Custom extends AbstractDriver
         throw $this->notImplemented(__FUNCTION__);
     }
 
-    private function notImplemented(string $method): RuntimeException
+    protected function notImplemented(string $method): RuntimeException
     {
-        return new RuntimeException("Custom backend driver method not implemented: {$method}");
+        return new RuntimeException(static::class . " does not support {$method}.");
     }
 }

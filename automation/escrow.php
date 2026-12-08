@@ -18,6 +18,7 @@
 declare(strict_types=1);
 
 use Registrar\Escrow\EscrowInterface;
+use Registrar\Escrow\ONE;
 use Registrar\Escrow\Submission;
 
 date_default_timezone_set('UTC');
@@ -39,8 +40,16 @@ try {
     exit(1);
 }
 
-// Determine full class name with namespace
-$backendClassName = 'Registrar\\Escrow\\' . $config['escrow']['backend'];
+$backend = (string)$config['escrow']['backend'];
+$isOne = strcasecmp(trim($backend), 'ONE') === 0;
+$spec = (int)($config['escrow']['specification'] ?? 0);
+
+if ($isOne && ($spec !== 2025 || ($config['escrow']['upload'] ?? '') !== 'native')) {
+    $log->error('ONE escrow requires specification 2025 and native upload mode.');
+    exit(1);
+}
+
+$backendClassName = $isOne ? ONE::class : 'Registrar\\Escrow\\' . $backend;
 
 // Check if class exists
 if (!class_exists($backendClassName)) {
@@ -49,7 +58,9 @@ if (!class_exists($backendClassName)) {
 }
 
 // Instantiate the class
-$escrowGenerator = new $backendClassName($pdo, $config['escrow']['full'], $config['escrow']['hdl']);
+$escrowGenerator = $isOne
+    ? new ONE($pdo, $config['escrow']['full'], $config['one'] ?? [])
+    : new $backendClassName($pdo, $config['escrow']['full'], $config['escrow']['hdl']);
 
 // Verify it implements the interface
 if (!($escrowGenerator instanceof EscrowInterface)) {
@@ -57,21 +68,30 @@ if (!($escrowGenerator instanceof EscrowInterface)) {
     exit(1);
 }
 
-// Generate the escrow deposits
-$spec = $config['escrow']['specification'] ?? null;
-
-if ((int)$spec === 2007) {
-    $escrowGenerator->generateFull();
-    $escrowGenerator->generateHDL();
-} elseif ((int)$spec === 2024) {
-    $log->info('RDE CSV generation started.', [
-        'backend' => $config['escrow']['backend'],
-        'ianaID' => $config['escrow']['ianaID'],
-    ]);
-    $escrowGenerator->generateRDE($config['escrow']['ianaID']);
-    $log->info('RDE CSV generation finished.');
-} else {
-    $log->error("Error: Escrow specification must be 2007 or 2024.");
+try {
+    if ($isOne) {
+        $bufferedQuery = class_exists(\Pdo\Mysql::class)
+            ? \Pdo\Mysql::ATTR_USE_BUFFERED_QUERY
+            : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+        $pdo->setAttribute($bufferedQuery, false);
+    }
+    if ($spec === 2007) {
+        $escrowGenerator->generateFull();
+        $escrowGenerator->generateHDL();
+    } elseif ($spec === 2024 || $isOne) {
+        $log->info('RDE CSV generation started.', [
+            'backend' => $backend,
+            'ianaID' => $config['escrow']['ianaID'],
+        ]);
+        $escrowGenerator->generateRDE($config['escrow']['ianaID']);
+        $log->info('RDE CSV generation finished.');
+    } else {
+        throw new RuntimeException('Escrow specification must be 2007 or 2024 for this backend.');
+    }
+} catch (Throwable $e) {
+    $log->error('Escrow generation failed: ' . ($e instanceof PDOException
+        ? 'database error, check the configured source schema and grants.'
+        : $e->getMessage()));
     exit(1);
 }
 
@@ -154,6 +174,12 @@ if (($config['escrow']['upload'] ?? '') !== 'native') {
     exit($exitCode);
 } else {
     try {
+        if ($isOne) {
+            // ONE writes inline registrant data, including collected organization names.
+            $config['escrow']['hdl'] = '';
+            $config['escrow']['rdeHeaders']['full'] = ONE::HEADER;
+            $config['escrow']['rdeRequireOrganization'] = true;
+        }
         $submission = new Submission($config['escrow'], $log);
         $submission->run(Submission::options([]));
 
