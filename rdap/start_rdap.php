@@ -102,14 +102,6 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         // Extract the request path
         $requestPath = $request->server['request_uri'];
 
-        if ($adapter instanceof \Registrar\RDAP\RdapRequestHandler) {
-            $result = $adapter->handleRdapRequest($pdo, $requestPath, $c);
-            $response->header('Content-Type', 'application/rdap+json');
-            $response->status($result['status']);
-            $response->end(json_encode($result['body'], JSON_UNESCAPED_SLASHES));
-            return;
-        }
-
         // Handle domain query
         if (preg_match('#^/domain/([^/?]+)#', $requestPath, $matches)) {
             $domainName = $matches[1];

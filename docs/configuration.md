@@ -752,16 +752,17 @@ curl -fsS https://rdap.example.com/domain/example.com
 Both services look up the domain by its full name and return a result only
 when ONE has exactly one active, non-deleted ownership record. They publish
 the domain name, configured registrar and abuse details, and the registry
-expiry date when available. RDAP represents the calendar date with a
-midnight UTC placeholder and describes this in the response. Lookups use the
-current ONE schema and make no live registry requests.
+expiry date when available. RDAP uses its standard lookup limits and
+represents that calendar date with a midnight UTC placeholder. Lookups use
+the current ONE schema.
 
 The current ONE schema lacks a public registration data snapshot. Registry
 object IDs, creation and change dates, EPP statuses, delegated nameservers,
 DNSSEC and registrant contact data are absent from the public responses.
 Supporting the gTLD RDAP profile also requires full registry expiry timestamps
 and policy-filtered registrant entities, including a contact URI or relay email
-where applicable. The ONE driver advertises base RDAP conformance.
+where applicable. The shared renderer uses the available expiry date for both
+expiry events and treats missing DNSSEC records as unsigned.
 
 For standalone ONE escrow, point `automation/config.php` at the ONE database
 and set `escrow.backend` to `ONE` and `escrow.specification` to `2024`.
