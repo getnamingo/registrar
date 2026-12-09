@@ -309,7 +309,7 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
         $events = [
             ['eventAction' => 'registration', 'eventDate' => $domainDetails['crdate']],
             ['eventAction' => 'expiration', 'eventDate' => $domainDetails['exdate']],
-            ['eventAction' => 'registrar expiration', 'eventDate' => $domainDetails['exdate']],
+            ['eventAction' => 'registrar expiration', 'eventDate' => array_key_exists('registrar_exdate', $domainDetails) ? $domainDetails['registrar_exdate'] : $domainDetails['exdate']],
             ['eventAction' => 'last update of RDAP database', 'eventDate' => (new DateTime())->format('Y-m-d\TH:i:s.v\Z')],
         ];
 

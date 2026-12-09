@@ -30,9 +30,12 @@ final class ONE implements RdapInterface
 
     public function getDomainByName(PDOProxy $pdo, string $domain): ?array
     {
-        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on
+        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, f.automation_id, f.public_rdds,
+                   DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_exdate
             FROM registries r STRAIGHT_JOIN object_ownership o
                 ON o.registry_id = r.id AND o.object_type = 'domain' AND o.object_name = ?
+            LEFT JOIN one_registration_feed f
+                ON f.registry_id = o.registry_id AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
             WHERE o.active = 1 AND o.domain_state = 'active'
             LIMIT 2");
         $stmt->execute([$domain]);
@@ -42,13 +45,20 @@ final class ONE implements RdapInterface
             return null;
         }
 
-        $expiry = $rows[0]['domain_expires_on'];
+        $row = $rows[0];
+        $expiry = $row['domain_expires_on'];
+        $data = json_decode($row['public_rdds'] ?? '{}', true) ?: [];
 
         return [
-            'id' => 0, // The interface takes a numeric ID for its optional metadata lookups.
-            'name' => $rows[0]['object_name'],
-            'crdate' => null,
-            'exdate' => $expiry !== null && $expiry !== '0000-00-00' ? $expiry . 'T00:00:00Z' : null,
+            'id' => (int)$row['automation_id'],
+            'name' => $row['object_name'],
+            'handle' => $data['handle'] ?? $row['object_name'],
+            'crdate' => $data['creationDate'] ?? null,
+            'exdate' => $data['expirationDate'] ?? ($expiry !== null && $expiry !== '0000-00-00' ? $expiry . 'T00:00:00Z' : null),
+            'registrar_exdate' => $row['registrar_exdate'],
+            'update' => $data['updatedDate'] ?? null,
+            'trdate' => $data['transferDate'] ?? null,
+            'nameservers' => $data['nameservers'] ?? [],
         ];
     }
 
@@ -59,26 +69,51 @@ final class ONE implements RdapInterface
 
     public function getDomainStatuses(PDOProxy $pdo, int $domainId): array
     {
-        return [];
+        $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.status') FROM one_registration_feed WHERE automation_id = ?");
+        $stmt->execute([$domainId]);
+        $statuses = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+
+        return array_map(static fn (string $status) => match ($status) {
+            'ok' => 'active',
+            'linked' => 'associated',
+            default => strtolower(preg_replace('/([a-z])([A-Z])/', '$1 $2', $status)),
+        }, $statuses);
     }
 
     public function getNameservers(array $domain): array
     {
-        return [];
+        return array_map(static fn (string $name) => ['name' => $name], $domain['nameservers']);
     }
 
     public function getDNSSEC(PDOProxy $pdo, int $domainId): array
     {
-        return [];
+        $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.secureDNS.dsData') FROM one_registration_feed WHERE automation_id = ?");
+        $stmt->execute([$domainId]);
+        $records = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+
+        return array_map(static fn (array $record) => [
+            'key_tag' => $record['keyTag'],
+            'algorithm' => $record['algorithm'],
+            'digest_type' => $record['digestType'],
+            'digest' => $record['digest'],
+        ], $records);
     }
 
     public function mapContactToVCard(array $contact, string $role, array $config, string $domain): array
     {
-        return ['objectClassName' => 'entity', 'roles' => [$role]];
+        $entity = ['objectClassName' => 'entity', 'roles' => [$role]];
+        if ($role === 'registrant' && !empty($config['contact_uri'])) {
+            $entity['vcardArray'] = ['vcard', [
+                ['version', new \stdClass(), 'text', '4.0'],
+                ['fn', new \stdClass(), 'text', ''],
+                rdapEmailOrContactUriProp('', ['minimum_data' => true] + $config, $domain),
+            ]];
+        }
+        return $entity;
     }
 
     public function getDomainHandle(array $domain): string
     {
-        return $domain['name'];
+        return $domain['handle'];
     }
 }

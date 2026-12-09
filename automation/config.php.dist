@@ -51,7 +51,7 @@ $config = array(
         ],
     ),
     'escrow' => array(
-        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM, ONE.
+        'backend' => 'FOSS', // Built-ins: FOSS, WHMCS, LOOM, ONE. Custom driver class names from src/Backend are also supported.
         'full' => '/opt/registrar/escrow/full.csv',
         'hdl'  => '/opt/registrar/escrow/hdl.csv',
 

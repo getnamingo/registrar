@@ -726,22 +726,35 @@ Test RDAP using a domain actually sponsored by the registrar. Validate public re
 ### 7.3. ONE backend
 
 For [Namingo ONE](https://github.com/getnamingo/reseller) running with
-`PLATFORM_MODE=registrar`, set `'backend' => 'one'` in the WHOIS and RDAP
-configs. Set `db_host`, `db_port`, and `db_database` to the ONE database
-(`DB_HOST`, `DB_PORT`, and `DB_NAME` in the ONE environment). Use a dedicated
-database account with the following column-level grants. This example assumes
-ONE's default database name and a local TCP connection.
+`PLATFORM_MODE=registrar`, apply ONE's normal schema migration and enable
+its existing hourly renewal worker. It automatically maintains the
+registration feed for configured gTLDs. No tables or views need to be
+created in Registrar.
+
+Set `'backend' => 'one'` in the WHOIS and RDAP configs and point them at the
+ONE database. Use a dedicated read-only account with access only to the
+public registration metadata and sponsorship inventory:
 
 ```sql
 CREATE USER 'one_rdds'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-strong-password';
 GRANT SELECT (id) ON namingo_api.registries TO 'one_rdds'@'127.0.0.1';
-GRANT SELECT (registry_id, object_type, object_name, active, domain_state, domain_expires_on)
+GRANT SELECT (registry_id, object_type, object_name, reseller_id, active, domain_state, domain_expires_on)
     ON namingo_api.object_ownership TO 'one_rdds'@'127.0.0.1';
+GRANT SELECT (automation_id, registry_id, domain_name, reseller_id, registrar_expires_at, public_rdds)
+    ON namingo_api.one_registration_feed TO 'one_rdds'@'127.0.0.1';
 ```
 
-Set `db_username` and `db_password` in both service configs to the new
-account and configure your registrar identity and abuse contact details.
-Restart the services and query a known active domain.
+The drivers read the same public JSON as `one_rdds_domains`, plus the
+stable domain ID and separate registrar expiration timestamp from the
+feed. Do not grant RDDS access to private contact columns. Both services
+return a result only for a unique active, non-deleted ownership record;
+the synchronized metadata supplies registry identifiers, dates, EPP statuses,
+nameservers and DS records. Until populated, only available inventory data
+can be returned. Private contacts are never exposed by these drivers.
+Once a public contact relay is deployed, set `contact_uri` to its full
+endpoint URL in both configurations.
+
+Configure the registrar identity and abuse contact details, then test:
 
 ```bash
 systemctl restart whois.service rdap.service
@@ -749,25 +762,10 @@ whois -h whois.example.com example.com
 curl -fsS https://rdap.example.com/domain/example.com
 ```
 
-Both services look up the domain by its full name and return a result only
-when ONE has exactly one active, non-deleted ownership record. They publish
-the domain name, configured registrar and abuse details, and the registry
-expiry date when available. RDAP uses its standard lookup limits and
-represents that calendar date with a midnight UTC placeholder. Lookups use
-the current ONE schema.
-
-The current ONE schema lacks a public registration data snapshot. Registry
-object IDs, creation and change dates, EPP statuses, delegated nameservers,
-DNSSEC and registrant contact data are absent from the public responses.
-Supporting the gTLD RDAP profile also requires full registry expiry timestamps
-and policy-filtered registrant entities, including a contact URI or relay email
-where applicable. The shared renderer uses the available expiry date for both
-expiry events and treats missing DNSSEC records as unsigned.
-
-For standalone ONE escrow, point `automation/config.php` at the ONE database
+For escrow and automation, point `automation/config.php` at the ONE database
 and set `escrow.backend` to `ONE` and `escrow.specification` to `2024`.
-For native submission, set `escrow.upload` to `native` and configure the
-inline contact columns registered with your escrow agent.
+For native submission, set `escrow.upload` to `native` and configure
+the inline contact columns registered with your escrow agent.
 
 ```php
 'hdl' => '',
@@ -778,43 +776,16 @@ inline contact columns registered with your escrow agent.
 ]],
 ```
 
-Use a dedicated account with `SELECT` on
-`one_escrow_domains`. The view must enumerate every in-scope registration
-from the ownership inventory, with a row even when its contact snapshot
-is missing. The exporter rejects missing registration data and duplicate
-names. The view's columns are listed in the ONE escrow driver's query.
-For ONE, schedule the jobs you use individually. The automation backend
-supports registration data reminders (`wdrp.php`), EPP polling
-(`epp_poll.php`) and losing-registrar FOA delivery (`transfer_notify.php`).
-ONE handles its application workflows and lifecycle jobs.
+Grant the private automation account `SELECT` on `one_escrow_domains`,
+`one_registration_feed`, `object_ownership`, `registry_tlds` and `registries`
+(only the registry ID is needed), and `SELECT, INSERT, UPDATE` on
+`one_registrar_notifications`. All of these already exist in ONE.
+Incomplete or ambiguous escrow rows cause the exporter to reject the deposit.
 
-For reminders, the private `one_registration_feed` needs a stable numeric
-`automation_id` and `creation_date`. The driver reads the optional
-`status`, `nameservers`, and `secureDNS` keys from `public_rdds`.
-Both reminders and FOA use the gTLD scope set by `registry_tlds.escrow_required`.
-The existing notification store is used with the table name
-`one_registrar_notifications`. Keep it private and grant the automation
-account read/write access to that table and read access to its source data.
-
-```sql
-ALTER TABLE one_registration_feed
-    ADD COLUMN IF NOT EXISTS automation_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE,
-    ADD COLUMN IF NOT EXISTS creation_date DATETIME(6) NULL;
-
-CREATE TABLE IF NOT EXISTS one_registrar_notifications (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    domain_id BIGINT UNSIGNED NULL,
-    domain VARCHAR(253) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    type VARCHAR(40) NOT NULL,
-    recipient VARCHAR(255) NOT NULL,
-    subject VARCHAR(255) NOT NULL,
-    body MEDIUMTEXT NOT NULL,
-    metadata JSON NOT NULL,
-    sent_at DATETIME(6) NOT NULL,
-    INDEX one_notice_domain (domain_id, type, sent_at),
-    INDEX one_notice_type (type, id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
+Schedule the supported ONE jobs individually: registration data reminders
+(`wdrp.php`), EPP polling (`epp_poll.php`) and losing-registrar FOA delivery
+(`transfer_notify.php`). ONE handles its existing application lifecycle jobs;
+contact validation, ERRP and URS integrations are not included in these drivers.
 
 Configure each poll account under `one.poll_accounts`, keyed by its ONE
 registry UUID. Supply a unique positive `registrar_id`, the EPP profile as
