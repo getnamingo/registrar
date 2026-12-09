@@ -837,8 +837,9 @@ Configure the private automation environment:
 - `ONE_VALIDATION_SECRET`: a dedicated `base64:`-prefixed random 32-byte
   secret. Generate one securely and keep it stable for active email links.
   Do not reuse ONE's application encryption key.
-- `ONE_VALIDATION_URL`: the full HTTPS URL of the confirmation page,
-  such as `https://registrar.example.com/validation`.
+- `ONE_VALIDATION_URL`: the full HTTPS URL of the contact confirmation
+  endpoint in ONE, such as `https://registrar.example.com/validation`.
+  The endpoint must be implemented and deployed in ONE separately.
 - `ONE_VALIDATION_ROLLOUT_AT` (optional): fixed UTC startup date
   (`YYYY-MM-DD HH:MM:SS`) if the bridge migration was installed well before
   activation. Pre-rollout registrations receive a fresh challenge rather than
@@ -859,52 +860,22 @@ GRANT SELECT (version, applied_at) ON namingo_api.schema_migrations TO 'one_auto
 GRANT SELECT, INSERT, UPDATE ON namingo_api.domain_validation TO 'one_automation'@'127.0.0.1';
 ```
 
-Expose only `automation/public/validation.php` as the HTTPS confirmation
-route. For example, add the following exact route before the existing
-catch-all in the site's Caddy configuration and use a dedicated PHP-FPM
-pool:
+The customer confirmation endpoint belongs to ONE, not Registrar. Registrar
+issues the email link and stores the challenge hash in the shared
+`domain_validation` table. ONE must confirm the token against the current
+registration and contact data and record successful email verification
+there. The next normal validation job removes only statuses owned by
+validation through ONE's queue. A pending, unknown or rejected registry
+job is not treated as a successful suspension or restoration. Identical
+contacts under one account share a challenge. Incomplete feed data
+(including missing expiration dates) defers validation without resetting
+an existing challenge or deadline.
 
-```caddyfile
-handle /validation {
-    root * /opt/registrar/automation/public
-    rewrite * /validation.php
-    php_fastcgi unix//run/php/one-validation.sock
-}
-```
-
-The public pool requires its own database credentials through
-`ONE_VALIDATION_DSN` (e.g.
-`mysql:host=127.0.0.1;dbname=namingo_api;charset=utf8mb4`),
-`ONE_VALIDATION_DB_USER`, and `ONE_VALIDATION_DB_PASSWORD`.
-Do not give it the automation configuration, validation signing secret,
-ONE application key, EPP credentials, or broad database writes.
-Use a restricted account:
-
-```sql
-CREATE USER 'one_verify'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-strong-password';
-GRANT SELECT ON namingo_api.one_registration_feed TO 'one_verify'@'127.0.0.1';
-GRANT SELECT (registry_id, object_type, object_name, reseller_id, active, domain_state)
-    ON namingo_api.object_ownership TO 'one_verify'@'127.0.0.1';
-GRANT SELECT (registry_id, tld, escrow_required) ON namingo_api.registry_tlds TO 'one_verify'@'127.0.0.1';
-GRANT SELECT (id, enabled) ON namingo_api.registries TO 'one_verify'@'127.0.0.1';
-GRANT SELECT (id, backend, domain_id, domain_name, verification_key, registrant_data_hash,
-    token_hash, status, is_current, verified_at) ON namingo_api.domain_validation TO 'one_verify'@'127.0.0.1';
-GRANT UPDATE (status, verified_at, verification_method, last_error)
-    ON namingo_api.domain_validation TO 'one_verify'@'127.0.0.1';
-```
-
-The email link displays a confirmation form (GET never verifies); its POST
-checks the current registrant hash, ownership and challenge before recording
-email verification. The next normal validation job removes only statuses
-owned by validation through ONE's queue. A pending, unknown or rejected
-registry job is not treated as a successful suspension or restoration.
-Tokens remain valid only for the matching unresolved challenge, and
-identical contacts under one account share a challenge. Do not log URL
-query strings or POST bodies for the confirmation route.
-
-Test the page and actual email delivery in staging before scheduling
-`validation.php` every 15 minutes. Keep only the supported jobs enabled;
-the existing standalone preview script is not a live ONE bridge.
+Do not schedule ONE contact validation until ONE's confirmation endpoint
+is implemented, deployed and tested with actual email delivery in staging.
+Then schedule `validation.php` every 15 minutes. Keep only the supported
+jobs enabled; the existing standalone preview script is not a live ONE
+bridge.
 Contact verification is email-based, not a substitute for other required
 registration-data accuracy checks.
 

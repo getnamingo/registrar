@@ -248,11 +248,9 @@ final class ONE extends AbstractDriver
         throw $this->unsupported(__FUNCTION__);
     }
 
-    private function validationRows(?string $tokenHash = null, ?string $verificationKey = null): array
+    private function validationRows(): array
     {
-        $filter = $tokenHash === null ? '' : " AND v.token_hash = ? AND v.verification_key = ?
-            AND v.status IN ('pending', 'suspended') AND v.verified_at IS NULL";
-        $stmt = $this->pdo->prepare("
+        $stmt = $this->pdo->query("
             SELECT f.*, f.automation_id AS domain_id, v.id AS state_id, v.status AS state_status,
                 v.verification_key AS state_key, v.registrant_data_hash AS state_hash,
                 v.token_hash AS state_token_hash, v.domain_name AS state_domain,
@@ -268,10 +266,8 @@ final class ONE extends AbstractDriver
                 AND t.escrow_required = TRUE
             JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
             LEFT JOIN domain_validation v ON v.backend = 'ONE' AND v.domain_id = f.automation_id AND v.is_current = 1
-            WHERE o.active = 1 AND o.domain_state = 'active' AND f.registrar_expires_at IS NOT NULL
-            {$filter}
-            ORDER BY f.automation_id" . ($this->pdo->inTransaction() ? ' FOR UPDATE' : ''));
-        $stmt->execute($tokenHash === null ? [] : [$tokenHash, $verificationKey]);
+            WHERE o.active = 1 AND o.domain_state = 'active'
+            ORDER BY f.automation_id");
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -342,9 +338,21 @@ final class ONE extends AbstractDriver
             $row['validation_method'] = 'email';
             $row['validation_deferred'] = !filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL)
                 || (bool)$row['ambiguous'] || empty($row['creation_date'])
+                || $row['registrar_expires_at'] === null
                 || ($row['state_id'] !== null && $row['state_domain'] !== $row['domain_name'])
                 || ($row['state_id'] === null && $row['public_rdds'] === null);
             $row['token'] = null;
+            // Keep a shared token recoverable even when its original registration is deferred.
+            // Only rows matching the persisted contact key receive this token below.
+            if (in_array($row['state_status'], ['pending', 'suspended'], true) && !empty($row['state_token_hash'])
+                && $row['state_domain'] === $row['domain_name']
+                && ($row['validation_deferred'] || ($row['state_key'] === $row['verification_key']
+                    && hash_equals((string)$row['state_hash'], $hash)))) {
+                $token = $this->validationToken((int)$row['state_id'], $row['state_key'], $row['state_hash']);
+                if (hash_equals($row['state_token_hash'], hash('sha256', $token))) {
+                    $tokens[$row['state_key']] = $token;
+                }
+            }
             if ($row['validation_deferred']) {
                 continue;
             }
@@ -357,13 +365,6 @@ final class ONE extends AbstractDriver
             // Legacy registrations start their first challenge at rollout, not with an already elapsed deadline.
             $row['registered_at'] = $registration < $cutoff
                 || $row['state_status'] === 'inactive' ? $registeredAt : $registration->format('Y-m-d H:i:s');
-            if (in_array($row['state_status'], ['pending', 'suspended'], true) && !empty($row['state_token_hash'])
-                && $row['state_key'] === $row['verification_key'] && hash_equals((string)$row['state_hash'], $hash)) {
-                $token = $this->validationToken((int)$row['state_id'], $row['verification_key'], $hash);
-                if (hash_equals($row['state_token_hash'], hash('sha256', $token))) {
-                    $tokens[$row['verification_key']] = $token;
-                }
-            }
         }
         unset($row);
         foreach ($rows as &$row) {
@@ -397,54 +398,6 @@ final class ONE extends AbstractDriver
             throw new RuntimeException('Configure ONE_VALIDATION_URL with the HTTPS confirmation endpoint.');
         }
         return $url . '?token=' . rawurlencode($token);
-    }
-
-    /** A POST to the public endpoint verifies the exact current holder challenge. */
-    public function confirmValidationToken(string $token): bool
-    {
-        if (!preg_match('/^([1-9][0-9]{0,18})\.[0-9a-f]{64}$/D', $token, $parts)) {
-            return false;
-        }
-        $lock = $this->pdo->query("SELECT GET_LOCK('namingo-domain-validation', 3)")->fetchColumn();
-        if ((int)$lock !== 1) {
-            throw new RuntimeException('Validation is temporarily busy.');
-        }
-        try {
-            $this->pdo->beginTransaction();
-            $hash = hash('sha256', $token);
-            $stmt = $this->pdo->prepare("SELECT verification_key, registrant_data_hash FROM domain_validation
-                WHERE id = ? AND backend = 'ONE' AND token_hash = ? FOR UPDATE");
-            $stmt->execute([$parts[1], $hash]);
-            $origin = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($origin === false) {
-                $this->pdo->rollBack();
-                return false;
-            }
-            $verified = false;
-            foreach ($this->validationRows($hash, $origin['verification_key']) as $row) {
-                if (!filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL) || (bool)$row['ambiguous']
-                    || $row['state_domain'] !== $row['domain_name']
-                    || !hash_equals($origin['registrant_data_hash'], self::registrantHash($row))
-                    || !hash_equals($origin['verification_key'], self::verificationKey($row))
-                    || !hash_equals($origin['registrant_data_hash'], (string)$row['state_hash'])) {
-                    continue;
-                }
-                $this->pdo->prepare("UPDATE domain_validation
-                    SET status = 'verified', verified_at = UTC_TIMESTAMP(6), verification_method = 'email', last_error = NULL
-                    WHERE id = ? AND is_current = 1 AND status IN ('pending', 'suspended') AND token_hash = ?")
-                    ->execute([$row['state_id'], $hash]);
-                $verified = true;
-            }
-            $this->pdo->commit();
-            return $verified;
-        } catch (\Throwable $e) {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            throw $e;
-        } finally {
-            $this->pdo->query("SELECT RELEASE_LOCK('namingo-domain-validation')");
-        }
     }
 
     public function getValidationEppClient(array $row, array $state): object
