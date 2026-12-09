@@ -687,7 +687,7 @@ Edit:
 
 Configure:
 
-- Database connection and selected `backend` (`foss`, `whmcs`, `loom`, or `custom`).
+- Database connection and selected `backend` (`foss`, `whmcs`, `loom`, `one`, or `custom`).
 - `registrar_name`, `registrar_iana`, and `registrar_url`.
 - `rdap_url`, `registry_url`, and `registrar_whois`.
 - `abuse_email` and `abuse_phone`.
@@ -722,6 +722,75 @@ systemctl status whois.service
 ```
 
 Test RDAP using a domain actually sponsored by the registrar. Validate public responses against the current ICANN gTLD RDAP Profile.
+
+### 7.3. ONE backend
+
+For [Namingo ONE](https://github.com/getnamingo/reseller) running with
+`PLATFORM_MODE=registrar`, apply ONE's normal schema migration and enable
+its existing hourly renewal worker. It automatically maintains the
+registration feed for configured gTLDs. No tables or views need to be
+created in Registrar.
+
+Set `'backend' => 'one'` in the WHOIS and RDAP configs and point them at the
+ONE database. Use a dedicated read-only account with access only to the
+public registration metadata and sponsorship inventory:
+
+```sql
+CREATE USER 'one_rdds'@'127.0.0.1' IDENTIFIED BY 'replace-with-a-strong-password';
+GRANT SELECT (id) ON namingo_api.registries TO 'one_rdds'@'127.0.0.1';
+GRANT SELECT (registry_id, object_type, object_name, reseller_id, active, domain_state, domain_expires_on)
+    ON namingo_api.object_ownership TO 'one_rdds'@'127.0.0.1';
+GRANT SELECT (automation_id, registry_id, domain_name, reseller_id, registrar_expires_at, public_rdds)
+    ON namingo_api.one_registration_feed TO 'one_rdds'@'127.0.0.1';
+```
+
+The drivers read the same public JSON as `one_rdds_domains`, plus the
+stable domain ID and separate registrar expiration timestamp from the
+feed. Do not grant RDDS access to private contact columns. Both services
+return a result only for a unique active, non-deleted ownership record;
+the synchronized metadata supplies registry identifiers, dates, EPP statuses,
+nameservers and DS records. Until populated, only available inventory data
+can be returned. Private contacts are never exposed by these drivers.
+Once a public contact relay is deployed, set `contact_uri` to its full
+endpoint URL in both configurations.
+
+Configure the registrar identity and abuse contact details, then test:
+
+```bash
+systemctl restart whois.service rdap.service
+whois -h whois.example.com example.com
+curl -fsS https://rdap.example.com/domain/example.com
+```
+
+For escrow and automation, point `automation/config.php` at the ONE database
+and set `escrow.backend` to `ONE` and `escrow.specification` to `2024`.
+For native submission, set `escrow.upload` to `native` and configure
+the inline contact columns registered with your escrow agent.
+
+```php
+'hdl' => '',
+'rdeRequireOrganization' => true,
+'rdeHeaders' => ['full' => [
+    'domain', 'expiration-date', 'iana', 'rt-name', 'rt-street', 'rt-city',
+    'rt-state', 'rt-zip', 'rt-country', 'rt-phone', 'rt-email', 'rt-org',
+]],
+```
+
+Grant the private automation account `SELECT` on `one_escrow_domains`,
+`one_registration_feed`, `object_ownership`, `registry_tlds` and `registries`
+(only the registry ID is needed), and `SELECT, INSERT, UPDATE` on
+`one_registrar_notifications`. All of these already exist in ONE.
+Incomplete or ambiguous escrow rows cause the exporter to reject the deposit.
+
+Schedule the supported ONE jobs individually: registration data reminders
+(`wdrp.php`), EPP polling (`epp_poll.php`) and losing-registrar FOA delivery
+(`transfer_notify.php`). ONE handles its existing application lifecycle jobs;
+contact validation, ERRP and URS integrations are not included in these drivers.
+
+Configure each poll account under `one.poll_accounts`, keyed by its ONE
+registry UUID. Supply a unique positive `registrar_id`, the EPP profile as
+`registrar`, and the usual EPP account settings as `config`. The poll and
+transfer jobs use those settings to match a persisted event to its registry.
 
 ## 8. Configure ERRP DNS Interruption
 

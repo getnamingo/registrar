@@ -31,6 +31,7 @@ class PlatformFactory
             'foss', 'fossbilling' => new FOSS(),
             'whmcs'               => new WHMCS(),
             'loom'                => new LOOM(),
+            'one'                 => new ONE(),
             'custom'              => new CUSTOM(),
             default               => throw new RuntimeException("Unsupported RDAP backend: $backend")
         };
