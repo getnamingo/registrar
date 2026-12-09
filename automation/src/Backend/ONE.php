@@ -534,8 +534,8 @@ final class ONE extends AbstractDriver
         [$bodyNonce, $bodyCipher] = self::encryptTicketText($body, 'support-message:' . $ticket . ':' . $message, $key);
 
         $this->pdo->prepare("
-            INSERT INTO support_tickets (id, reseller_id, subject_nonce, subject_cipher, created_at, updated_at)
-            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+            INSERT INTO support_tickets (id, reseller_id, subject_nonce, subject_cipher, category, priority, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'urs', 'urgent', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
         ")->execute([$ticket, $owners[0]['reseller_id'], $subjectNonce, $subjectCipher]);
         $this->pdo->prepare("
             INSERT INTO support_messages (id, ticket_id, author_id, is_staff, body_nonce, body_cipher, created_at)

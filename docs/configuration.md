@@ -793,7 +793,9 @@ ONE handles its own application lifecycle and expiration reminder emails.
 Do not schedule the separate ERRP notification job for ONE. DNS interruption
 remains a separate integration.
 
-For URS, configure the mailbox and keyring as described in Section 4. Supply
+For URS, upgrade ONE with its support ticket metadata migration
+(`021_support_ticket_metadata`, Reseller PR #95), then configure the
+mailbox and keyring as described in Section 4. Supply
 `ONE_APP_MASTER_KEY` to the private automation process from the existing ONE
 `APP_MASTER_KEY` secret (including the `base64:` prefix). Do not generate a
 separate key or expose it to the WHOIS/RDAP services. If more than one
@@ -810,7 +812,9 @@ GRANT INSERT ON namingo_api.support_messages TO 'one_automation'@'127.0.0.1';
 
 Use the actual automation account name in the grants. The existing URS job
 archives each verified notice and creates an encrypted, open support ticket
-for the current owner of each in-scope domain in the same transaction.
+with category URS and urgent priority for the current owner of each
+in-scope domain in the same transaction. ONE delivers its normal
+new-ticket notifications using the existing SMTP configuration.
 The ticket includes the provider, action, case number (if supplied), date
 and archived notification reference. Missing or ambiguous ownership prevents
 the notice from being marked processed. The original message and attachments
