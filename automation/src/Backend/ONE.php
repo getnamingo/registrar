@@ -285,7 +285,84 @@ final class ONE extends AbstractDriver
 
     public function createUrsTicket(string $domain, string $provider, string $date): bool
     {
-        throw $this->unsupported(__FUNCTION__);
+        // urs.php owns the transaction for the archived notice and all its tickets.
+        if (!$this->pdo->inTransaction()) {
+            throw new RuntimeException('ONE URS ticket creation requires the notice transaction.');
+        }
+
+        $stmt = $this->pdo->prepare("
+            SELECT o.reseller_id, a.role, t.escrow_required
+            FROM registries r STRAIGHT_JOIN object_ownership o
+                ON o.registry_id = r.id AND o.object_type = 'domain' AND o.object_name = ?
+            JOIN resellers a ON a.id = o.reseller_id
+            LEFT JOIN registry_tlds t ON t.registry_id = o.registry_id
+                AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1)
+            WHERE o.active = 1
+            LIMIT 2 FOR UPDATE
+        ");
+        $stmt->execute([strtolower($domain)]);
+        $owners = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($owners) !== 1 || (int)$owners[0]['role'] !== 1 || !(int)$owners[0]['escrow_required']) {
+            $this->log->error("Missing, ambiguous or out-of-scope ONE registration for {$domain}.");
+            return false;
+        }
+
+        $staffId = trim((string)($this->config['one']['urs_staff_id'] ?? getenv('ONE_URS_STAFF_ID')));
+        $stmt = $this->pdo->prepare("
+            SELECT id FROM resellers
+            WHERE role = 0 AND status = 'active' AND (? = '' OR id = ?)
+            LIMIT 2
+        ");
+        $stmt->execute([$staffId, $staffId]);
+        $staff = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        if (count($staff) !== 1) {
+            throw new RuntimeException('Configure ONE_URS_STAFF_ID for an active ONE administrator.');
+        }
+
+        // Match ONE's existing support-ticket encryption without exposing the key to RDDS.
+        $encoded = (string)($this->config['one']['app_master_key'] ?? getenv('ONE_APP_MASTER_KEY'));
+        $key = str_starts_with($encoded, 'base64:') ? base64_decode(substr($encoded, 7), true) : false;
+        if ($key === false || strlen($key) !== 32 || !extension_loaded('sodium')) {
+            throw new RuntimeException('ONE URS requires libsodium and the existing ONE_APP_MASTER_KEY.');
+        }
+
+        $ticket = self::uuid();
+        $message = self::uuid();
+        $subject = 'URS notice for ' . $domain;
+        if (strlen($subject) > 150) {
+            $subject = substr($subject, 0, 147) . '...';
+        }
+        $context = mb_substr(str_replace("\0", '', mb_scrub($provider, 'UTF-8')), 0, 7000, 'UTF-8');
+        $body = "Verified URS notice for {$domain} received on {$date} UTC.\n\n{$context}\n\n"
+            . 'Please review the archived notice and take the appropriate action.';
+        [$subjectNonce, $subjectCipher] = self::encryptTicketText($subject, 'support-ticket:' . $ticket, $key);
+        [$bodyNonce, $bodyCipher] = self::encryptTicketText($body, 'support-message:' . $ticket . ':' . $message, $key);
+
+        $this->pdo->prepare("
+            INSERT INTO support_tickets (id, reseller_id, subject_nonce, subject_cipher, created_at, updated_at)
+            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))
+        ")->execute([$ticket, $owners[0]['reseller_id'], $subjectNonce, $subjectCipher]);
+        $this->pdo->prepare("
+            INSERT INTO support_messages (id, ticket_id, author_id, is_staff, body_nonce, body_cipher, created_at)
+            VALUES (?, ?, ?, 1, ?, ?, UTC_TIMESTAMP(6))
+        ")->execute([$message, $ticket, $staff[0], $bodyNonce, $bodyCipher]);
+
+        $this->log->info("Created ONE URS support ticket {$ticket} for {$domain}.");
+        return true;
+    }
+
+    private static function uuid(): string
+    {
+        $bytes = random_bytes(16);
+        $bytes[6] = chr((ord($bytes[6]) & 0x0f) | 0x40);
+        $bytes[8] = chr((ord($bytes[8]) & 0x3f) | 0x80);
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($bytes), 4));
+    }
+
+    private static function encryptTicketText(string $text, string $aad, #[\SensitiveParameter] string $key): array
+    {
+        $nonce = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
+        return [$nonce, sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($text, $aad, $nonce, $key)];
     }
 
     public function getErrpDomains(): array

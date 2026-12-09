@@ -484,14 +484,17 @@ After the initial setup, Namingo Registrar's automation scheduler periodically r
 'cron_tools' => true,
 ```
 
+For ONE, schedule the supported jobs individually as described in Section 7.3.
+
 Verified URS notices are stored as notification type `urs` in the existing
 registrar-notifications table. The complete RFC822/MIME message, including
 attachments, is base64-encoded in `body`; provider, case, action, domains,
 signature verification, and deduplication hashes are stored in `metadata`.
 
 The table is `namingo_registrar_notifications` for WHMCS and
-`domain_registrar_notification` for FOSSBilling and LOOM. No filesystem
-archive or additional database table is required.
+`domain_registrar_notification` for FOSSBilling and LOOM, and
+`one_registrar_notifications` for ONE. No filesystem archive or additional
+database table is required.
 
 ## 5. Restored Names Accuracy hooks
 
@@ -783,9 +786,36 @@ Grant the private automation account `SELECT` on `one_escrow_domains`,
 Incomplete or ambiguous escrow rows cause the exporter to reject the deposit.
 
 Schedule the supported ONE jobs individually: registration data reminders
-(`wdrp.php`), EPP polling (`epp_poll.php`) and losing-registrar FOA delivery
-(`transfer_notify.php`). ONE handles its existing application lifecycle jobs;
-contact validation, ERRP and URS integrations are not included in these drivers.
+(`wdrp.php`), EPP polling (`epp_poll.php`), losing-registrar FOA delivery
+(`transfer_notify.php`) and URS notices (`urs.php` and `urs_keyring.php`).
+ONE handles its existing application lifecycle jobs;
+contact validation and ERRP integrations are not included in these drivers.
+
+For URS, configure the mailbox and keyring as described in Section 4. Supply
+`ONE_APP_MASTER_KEY` to the private automation process from the existing ONE
+`APP_MASTER_KEY` secret (including the `base64:` prefix). Do not generate a
+separate key or expose it to the WHOIS/RDAP services. If more than one
+administrator is active, set `ONE_URS_STAFF_ID` to the UUID of the active
+ONE administrator whose account should author the automated staff messages.
+
+Grant the same private automation database account:
+
+```sql
+GRANT SELECT (id, role, status) ON namingo_api.resellers TO 'one_automation'@'127.0.0.1';
+GRANT INSERT ON namingo_api.support_tickets TO 'one_automation'@'127.0.0.1';
+GRANT INSERT ON namingo_api.support_messages TO 'one_automation'@'127.0.0.1';
+```
+
+Use the actual automation account name in the grants. The existing URS job
+archives each verified notice and creates an encrypted, open support ticket
+for the current owner of each in-scope domain in the same transaction.
+The ticket includes the provider, action, case number (if supplied), date
+and archived notification reference. Missing or ambiguous ownership prevents
+the notice from being marked processed. The original message and attachments
+remain in the private notification archive; the support ticket is visible
+in the existing customer and administrator support views. Check that a
+test ticket is readable in ONE before enabling URS processing in production.
+Registry actions and provider responses remain the administrator's responsibility.
 
 Configure each poll account under `one.poll_accounts`, keyed by its ONE
 registry UUID. Supply a unique positive `registrar_id`, the EPP profile as
