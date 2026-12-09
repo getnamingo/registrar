@@ -32,6 +32,12 @@ $config = array(
         'ipv4_only' => false, // Set true if the automation host cannot reach WHMCS over IPv6.
         'cert_dir' => '', // Optional local directory; preserves WHMCS certificate/key filenames.
     ),
+    'one' => [
+        // URS only: use the existing APP_MASTER_KEY from ONE, never a new key.
+        'app_master_key' => getenv('ONE_APP_MASTER_KEY') ?: '',
+        // Optional if ONE has exactly one active administrator.
+        'urs_staff_id' => getenv('ONE_URS_STAFF_ID') ?: '',
+    ],
     // Optional IANA IDs for EPP accounts whose transfer reID/acID are numeric.
     'epp_iana_ids' => [
         // 'verisign' => ['your-epp-clid' => 1234],
