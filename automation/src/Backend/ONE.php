@@ -248,19 +248,214 @@ final class ONE extends AbstractDriver
         throw $this->unsupported(__FUNCTION__);
     }
 
+    private function validationRows(): array
+    {
+        $stmt = $this->pdo->query("
+            SELECT f.*, f.automation_id AS domain_id, v.id AS state_id, v.status AS state_status,
+                v.verification_key AS state_key, v.registrant_data_hash AS state_hash,
+                v.token_hash AS state_token_hash, v.domain_name AS state_domain,
+                EXISTS (SELECT 1 FROM registries other
+                    STRAIGHT_JOIN object_ownership other_domain
+                        ON other_domain.registry_id = other.id AND other_domain.object_type = 'domain'
+                        AND other_domain.object_name = f.domain_name
+                    WHERE other.id <> f.registry_id AND other_domain.active = 1 AND other_domain.domain_state = 'active') AS ambiguous
+            FROM one_registration_feed f
+            JOIN object_ownership o ON o.registry_id = f.registry_id AND o.object_name = f.domain_name
+                AND o.reseller_id = f.reseller_id AND o.object_type = 'domain'
+            JOIN registry_tlds t ON t.registry_id = o.registry_id AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1)
+                AND t.escrow_required = TRUE
+            JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
+            LEFT JOIN domain_validation v ON v.backend = 'ONE' AND v.domain_id = f.automation_id AND v.is_current = 1
+            WHERE o.active = 1 AND o.domain_state = 'active'
+            ORDER BY f.automation_id");
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private static function registrantHash(array $row): string
+    {
+        $data = [];
+        foreach (['name', 'organization', 'street', 'city', 'state', 'postal_code', 'country', 'phone', 'email'] as $field) {
+            $data[$field] = $row['registrant_' . $field] ?? '';
+        }
+        ksort($data, SORT_STRING);
+        return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    private static function verificationKey(array $row): string
+    {
+        // Contacts with identical details under the same account share one challenge.
+        return 'ONE:' . $row['reseller_id'] . ':' . self::registrantHash($row);
+    }
+
+    private function validationSecret(): string
+    {
+        $encoded = (string)($this->config['one']['validation_secret'] ?? getenv('ONE_VALIDATION_SECRET'));
+        $key = str_starts_with($encoded, 'base64:') ? base64_decode(substr($encoded, 7), true) : false;
+        if ($key === false || strlen($key) !== 32) {
+            throw new RuntimeException('Configure ONE_VALIDATION_SECRET with 32 random bytes encoded as base64:.');
+        }
+        return $key;
+    }
+
+    private function validationToken(int $stateId, string $key, string $hash): string
+    {
+        return $stateId . '.' . hash_hmac('sha256', "ONE-validation:{$stateId}:{$key}:{$hash}", $this->validationSecret());
+    }
+
     public function getValidationRows(string $registeredAt): array
     {
-        throw $this->unsupported(__FUNCTION__);
+        $rows = $this->validationRows();
+        if ($rows === []) {
+            return []; // No setup required for a deployment without eligible gTLDs.
+        }
+        // Fail before any policy state is created if email confirmation is not configured.
+        $this->validationSecret();
+        $this->getValidationUrl('test');
+        if (!is_readable((string)($this->config['one']['manage_path'] ?? '/opt/namingo-reseller-api/bin/manage.php'))) {
+            throw new RuntimeException('ONE validation management command is unavailable.');
+        }
+        $migration = $this->pdo->query("SELECT applied_at FROM schema_migrations WHERE version = '020_domain_validation'")->fetchColumn();
+        if ($migration === false) {
+            throw new RuntimeException('Apply the ONE validation bridge migration first.');
+        }
+        $cutoff = new DateTimeImmutable($migration, new DateTimeZone('UTC'));
+        $rollout = trim((string)($this->config['one']['validation_rollout_at'] ?? getenv('ONE_VALIDATION_ROLLOUT_AT')));
+        if ($rollout !== '') {
+            $activation = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $rollout, new DateTimeZone('UTC'));
+            if ($activation === false || $activation->format('Y-m-d H:i:s') !== $rollout
+                || $activation > new DateTimeImmutable($registeredAt, new DateTimeZone('UTC'))) {
+                throw new RuntimeException('ONE_VALIDATION_ROLLOUT_AT must be a fixed UTC startup date (YYYY-MM-DD HH:MM:SS).');
+            }
+            if ($activation > $cutoff) {
+                $cutoff = $activation;
+            }
+        }
+        $tokens = [];
+        foreach ($rows as &$row) {
+            $hash = self::registrantHash($row);
+            $row['verification_key'] = self::verificationKey($row);
+            $row['validation'] = 0; // The confirmation endpoint writes the central state, not a billing flag.
+            $row['validation_method'] = 'email';
+            $row['validation_deferred'] = !filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL)
+                || (bool)$row['ambiguous'] || empty($row['creation_date'])
+                || $row['registrar_expires_at'] === null
+                || ($row['state_id'] !== null && $row['state_domain'] !== $row['domain_name'])
+                || ($row['state_id'] === null && $row['public_rdds'] === null);
+            $row['token'] = null;
+            // Keep a shared token recoverable even when its original registration is deferred.
+            // Only rows matching the persisted contact key receive this token below.
+            if (in_array($row['state_status'], ['pending', 'suspended'], true) && !empty($row['state_token_hash'])
+                && $row['state_domain'] === $row['domain_name']
+                && ($row['validation_deferred'] || ($row['state_key'] === $row['verification_key']
+                    && hash_equals((string)$row['state_hash'], $hash)))) {
+                $token = $this->validationToken((int)$row['state_id'], $row['state_key'], $row['state_hash']);
+                if (hash_equals($row['state_token_hash'], hash('sha256', $token))) {
+                    $tokens[$row['state_key']] = $token;
+                }
+            }
+            if ($row['validation_deferred']) {
+                continue;
+            }
+            $public = json_decode($row['public_rdds'] ?? '{}', true) ?: [];
+            $created = new DateTimeImmutable($row['creation_date'], new DateTimeZone('UTC'));
+            $transferred = !empty($public['transferDate'])
+                ? new DateTimeImmutable($public['transferDate'], new DateTimeZone('UTC')) : null;
+            $registration = $transferred !== null && $transferred > $created ? $transferred : $created;
+            $row['trigger_hint'] = $transferred !== null && $transferred > $created ? 'transfer_in' : 'registration';
+            // Legacy registrations start their first challenge at rollout, not with an already elapsed deadline.
+            $row['registered_at'] = $registration < $cutoff
+                || $row['state_status'] === 'inactive' ? $registeredAt : $registration->format('Y-m-d H:i:s');
+        }
+        unset($row);
+        foreach ($rows as &$row) {
+            $row['token'] = $tokens[$row['verification_key']] ?? null;
+        }
+        unset($row);
+        return $rows;
     }
 
     public function getOrCreateValidationToken(array $row): string
     {
-        throw $this->unsupported(__FUNCTION__);
+        $hash = self::registrantHash($row);
+        $stmt = $this->pdo->prepare("SELECT id FROM domain_validation
+            WHERE backend = 'ONE' AND domain_id = ? AND is_current = 1
+                AND verification_key = ? AND registrant_data_hash = ?
+                AND status IN ('pending', 'suspended') AND verified_at IS NULL");
+        $stmt->execute([$row['domain_id'], $row['verification_key'], $hash]);
+        $stateId = $stmt->fetchColumn();
+        if ($stateId === false) {
+            throw new RuntimeException('No current validation challenge for this registrant.');
+        }
+        return $this->validationToken((int)$stateId, $row['verification_key'], $hash);
     }
 
     public function getValidationUrl(string $token): string
     {
-        throw $this->unsupported(__FUNCTION__);
+        $url = (string)($this->config['one']['validation_url'] ?? getenv('ONE_VALIDATION_URL'));
+        $parts = parse_url($url);
+        if ($parts === false || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host'])
+            || isset($parts['query']) || isset($parts['fragment']) || isset($parts['user']) || isset($parts['pass'])) {
+            throw new RuntimeException('Configure ONE_VALIDATION_URL with the HTTPS confirmation endpoint.');
+        }
+        return $url . '?token=' . rawurlencode($token);
+    }
+
+    public function getValidationEppClient(array $row, array $state): object
+    {
+        $run = fn (string $action, ?string $status = null): array => $this->validationEpp((int)$state['id'], $action, $status);
+        return new class($run) {
+            public function __construct(private \Closure $run) {}
+            public function domainInfo(array $params): array { return ($this->run)('info'); }
+            public function domainUpdateStatus(array $params): array { return ($this->run)($params['command'], $params['status']); }
+            public function logout(): void {}
+        };
+    }
+
+    private function validationEpp(int $stateId, string $action, ?string $status): array
+    {
+        $args = ['validation:epp', (string)$stateId, self::uuid(), $action];
+        if ($status !== null) {
+            $args[] = $status;
+        }
+        $queued = $this->validationManagement($args);
+        $job = (string)($queued['job_id'] ?? '');
+        if (!preg_match('/^[0-9a-f-]{36}$/D', $job)) {
+            throw new RuntimeException('ONE did not return a validation job ID.');
+        }
+        $until = microtime(true) + 30;
+        do {
+            $result = $this->validationManagement(['validation:job', $job]);
+            if (($result['status'] ?? '') === 'succeeded' && (int)($result['epp_code'] ?? 0) === 1000
+                && is_array($result['result'] ?? null) && (int)($result['result']['code'] ?? 0) === 1000
+                && ($action === 'info' ? is_array($result['result']['status'] ?? null)
+                    : is_bool($result['result']['validation_changed'] ?? null))) {
+                return $result['result'];
+            }
+            if (($result['status'] ?? '') === 'succeeded') {
+                throw new RuntimeException("ONE validation job {$job} has no confirmed EPP response.");
+            }
+            if (in_array($result['status'] ?? '', ['unknown', 'rejected'], true)) {
+                throw new RuntimeException("ONE validation job {$job} is " . $result['status'] . '.');
+            }
+            usleep(500000);
+        } while (microtime(true) < $until);
+        throw new RuntimeException("ONE validation job {$job} is still queued or processing; retry on the next run.");
+    }
+
+    private function validationManagement(array $args): array
+    {
+        $path = (string)($this->config['one']['manage_path'] ?? '/opt/namingo-reseller-api/bin/manage.php');
+        // Trusted local command, no shell interpolation of user-provided values.
+        $command = '/usr/bin/timeout 15s ' . implode(' ', array_map('escapeshellarg', [PHP_BINARY, $path, ...$args]));
+        exec($command . ' 2>/dev/null', $output, $code);
+        if ($code !== 0) {
+            throw new RuntimeException('ONE validation management command failed.');
+        }
+        $result = json_decode(implode("\n", $output), true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($result)) {
+            throw new RuntimeException('Invalid ONE validation management response.');
+        }
+        return $result;
     }
 
     public function updateValidationNameservers(array $row, string $ns1, string $ns2): void

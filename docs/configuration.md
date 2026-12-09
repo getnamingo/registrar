@@ -787,9 +787,11 @@ Incomplete or ambiguous escrow rows cause the exporter to reject the deposit.
 
 Schedule the supported ONE jobs individually: registration data reminders
 (`wdrp.php`), EPP polling (`epp_poll.php`), losing-registrar FOA delivery
-(`transfer_notify.php`) and URS notices (`urs.php` and `urs_keyring.php`).
-ONE handles its existing application lifecycle jobs;
-contact validation and ERRP integrations are not included in these drivers.
+(`transfer_notify.php`), URS notices (`urs.php` and `urs_keyring.php`),
+and contact validation (`validation.php`, after the setup below).
+ONE handles its own application lifecycle and expiration reminder emails.
+Do not schedule the separate ERRP notification job for ONE. DNS interruption
+remains a separate integration.
 
 For URS, configure the mailbox and keyring as described in Section 4. Supply
 `ONE_APP_MASTER_KEY` to the private automation process from the existing ONE
@@ -821,6 +823,61 @@ Configure each poll account under `one.poll_accounts`, keyed by its ONE
 registry UUID. Supply a unique positive `registrar_id`, the EPP profile as
 `registrar`, and the usual EPP account settings as `config`. The poll and
 transfer jobs use those settings to match a persisted event to its registry.
+
+#### Contact validation for ONE
+
+Upgrade ONE with its validation EPP bridge migration (version
+`020_domain_validation`, Reseller PR #87) before enabling the existing
+Registrar validation job. It uses the in-scope registration feed, ONE's
+normal EPP queue, and the existing Registrar validation emails and policy
+state. No duplicate validation engine or registry credentials are needed.
+
+Configure the private automation environment:
+
+- `ONE_VALIDATION_SECRET`: a dedicated `base64:`-prefixed random 32-byte
+  secret. Generate one securely and keep it stable for active email links.
+  Do not reuse ONE's application encryption key.
+- `ONE_VALIDATION_URL`: the full HTTPS URL of the contact confirmation
+  endpoint in ONE, such as `https://registrar.example.com/validation`.
+  The endpoint must be implemented and deployed in ONE separately.
+- `ONE_VALIDATION_ROLLOUT_AT` (optional): fixed UTC startup date
+  (`YYYY-MM-DD HH:MM:SS`) if the bridge migration was installed well before
+  activation. Pre-rollout registrations receive a fresh challenge rather than
+  an instantly overdue one. New registrations and incoming transfers use
+  their actual registration/transfer date. Existing verified data is not
+  assumed automatically.
+- Set `one.manage_path` if ONE's `bin/manage.php` is not at its default
+  `/opt/namingo-reseller-api/bin/manage.php`. Run the trusted automation on
+  the same host with permission to invoke that local management script.
+  The normal ONE EPP worker must be running.
+
+Grant the private automation database account (in addition to the grants
+above):
+
+```sql
+GRANT SELECT (enabled) ON namingo_api.registries TO 'one_automation'@'127.0.0.1';
+GRANT SELECT (version, applied_at) ON namingo_api.schema_migrations TO 'one_automation'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE ON namingo_api.domain_validation TO 'one_automation'@'127.0.0.1';
+```
+
+The customer confirmation endpoint belongs to ONE, not Registrar. Registrar
+issues the email link and stores the challenge hash in the shared
+`domain_validation` table. ONE must confirm the token against the current
+registration and contact data and record successful email verification
+there. The next normal validation job removes only statuses owned by
+validation through ONE's queue. A pending, unknown or rejected registry
+job is not treated as a successful suspension or restoration. Identical
+contacts under one account share a challenge. Incomplete feed data
+(including missing expiration dates) defers validation without resetting
+an existing challenge or deadline.
+
+Do not schedule ONE contact validation until ONE's confirmation endpoint
+is implemented, deployed and tested with actual email delivery in staging.
+Then schedule `validation.php` every 15 minutes. Keep only the supported
+jobs enabled; the existing standalone preview script is not a live ONE
+bridge.
+Contact verification is email-based, not a substitute for other required
+registration-data accuracy checks.
 
 ## 8. Configure ERRP DNS Interruption
 

@@ -37,6 +37,12 @@ $config = array(
         'app_master_key' => getenv('ONE_APP_MASTER_KEY') ?: '',
         // Optional if ONE has exactly one active administrator.
         'urs_staff_id' => getenv('ONE_URS_STAFF_ID') ?: '',
+        // Validation: a dedicated secret, not ONE's application encryption key.
+        'validation_secret' => getenv('ONE_VALIDATION_SECRET') ?: '',
+        'validation_url' => getenv('ONE_VALIDATION_URL') ?: '',
+        // Optional fixed rollout time if the bridge migration preceded activation.
+        'validation_rollout_at' => getenv('ONE_VALIDATION_ROLLOUT_AT') ?: '',
+        'manage_path' => '/opt/namingo-reseller-api/bin/manage.php',
     ],
     // Optional IANA IDs for EPP accounts whose transfer reID/acID are numeric.
     'epp_iana_ids' => [
