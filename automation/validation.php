@@ -388,7 +388,9 @@ function validationSuspend(
     $domain = (string)$row['domain_name'];
     $epp = null;
     try {
-        $epp = epp_client($driver->getEppConfiguration($domain));
+        $epp = method_exists($driver, 'getValidationEppClient')
+            ? $driver->getValidationEppClient($row, $state)
+            : epp_client($driver->getEppConfiguration($domain));
         $statuses = validationRegistryStatuses($epp, $domain);
         $effective = 0;
         foreach ([
@@ -410,10 +412,12 @@ function validationSuspend(
                     : 'invalid response';
                 throw new RuntimeException("EPP add {$status} failed for {$domain}: {$reason}");
             }
-            validationUpdate($pdo, (int)$state['id'], [$ownershipField => 1]);
-            $state[$ownershipField] = 1;
+            if ($result['validation_changed'] ?? true) {
+                validationUpdate($pdo, (int)$state['id'], [$ownershipField => 1]);
+                $state[$ownershipField] = 1;
+                $log->info("Validation added {$status} to {$domain}.");
+            }
             ++$effective;
-            $log->info("Validation added {$status} to {$domain}.");
         }
         if ($effective === 2) {
             validationUpdate($pdo, (int)$state['id'], [
@@ -448,7 +452,9 @@ function validationRestore(
     $domain = (string)$row['domain_name'];
     $epp = null;
     try {
-        $epp = epp_client($driver->getEppConfiguration($domain));
+        $epp = method_exists($driver, 'getValidationEppClient')
+            ? $driver->getValidationEppClient($row, $state)
+            : epp_client($driver->getEppConfiguration($domain));
         $statuses = validationRegistryStatuses($epp, $domain);
         foreach ([
             'clientHold' => 'client_hold_added',
@@ -583,11 +589,17 @@ function runValidation(): int
         );
         $rows = $driver->getValidationRows(validationFormat($now));
         $domains = [];
+        $deferred = [];
         foreach ($rows as $row) {
             $domainName = trim((string)($row['domain_name'] ?? ''));
             $domainId = (string)($row['domain_id'] ?? $row['id'] ?? '');
             if ($domainName === '' || $domainId === '') {
                 validationError($log, 'Skipping validation row with a missing domain id or name.', $hadErrors);
+                continue;
+            }
+            if (!empty($row['validation_deferred'])) {
+                $deferred[$domainId] = true;
+                $log->warning("Validation deferred for {$domainName}: registration data is unavailable or ambiguous.");
                 continue;
             }
             $row['domain_id'] = $domainId;
@@ -617,7 +629,7 @@ function runValidation(): int
         $legacyImport = validationIsInitialMigration($pdo, $backend);
         $states = validationCurrentStates($pdo, $backend);
         foreach ($states as $domainId => $state) {
-            if (!isset($domains[$domainId]) && $state['status'] !== 'inactive') {
+            if (!isset($domains[$domainId]) && !isset($deferred[$domainId]) && $state['status'] !== 'inactive') {
                 if ((int)$state['client_hold_added'] === 0
                     && (int)$state['client_transfer_prohibited_added'] === 0) {
                     validationUpdate($pdo, (int)$state['id'], [
