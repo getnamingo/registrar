@@ -92,15 +92,6 @@ final class ONE extends AbstractDriver
     public function storeRdrpNotification(array $data): void
     {
         $metadata = $data['metadata'];
-        $sentAt = new DateTimeImmutable($data['sent_at'], new DateTimeZone('UTC'));
-        $windowEnd = $sentAt->modify('+7 days');
-        $year = (int)$sentAt->format('Y');
-        // The existing job can send January reminders during the previous December.
-        if ((int)$windowEnd->format('Y') > $year
-            && substr($metadata['creation_date'], 5, 5) <= $windowEnd->format('m-d')) {
-            $year++;
-        }
-        $metadata['notice_year'] = $year;
 
         $table = $this->notificationTable();
         $stmt = $this->pdo->prepare("
