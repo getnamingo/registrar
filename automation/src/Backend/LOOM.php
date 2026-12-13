@@ -302,15 +302,25 @@ final class LOOM extends AbstractDriver
 
     public function hasRdrpNotification(int $domainId, int $year): bool
     {
+        // Legacy notices lack notice_year; account for January anniversaries sent in December.
         $stmt = $this->pdo->prepare("
             SELECT 1
             FROM domain_registrar_notification
             WHERE domain_id = ?
               AND type = 'rdrp'
-              AND YEAR(sent_at) = ?
+              AND COALESCE(
+                  JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.notice_year')),
+                  CASE
+                      WHEN DATE_FORMAT(sent_at, '%m-%d') >= '12-25'
+                       AND SUBSTRING(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.creation_date')), 6, 5)
+                           BETWEEN '01-01' AND DATE_FORMAT(DATE_ADD(sent_at, INTERVAL 7 DAY), '%m-%d')
+                      THEN YEAR(sent_at) + 1
+                      ELSE YEAR(sent_at)
+                  END
+              ) = ?
             LIMIT 1
         ");
-        $stmt->execute([$domainId, $year]);
+        $stmt->execute([$domainId, (string)$year]);
 
         return (bool)$stmt->fetchColumn();
     }

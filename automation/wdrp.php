@@ -193,6 +193,7 @@ try {
                     'sent_at' => gmdate('Y-m-d H:i:s'),
                     'metadata' => [
                         'creation_date' => $creationDate,
+                        'notice_year' => $noticeYear,
                         'html' => $email['html'],
                         'correction_url' => $correctionUrl,
                         'registration_agreement_url' => $registrationAgreementUrl,
