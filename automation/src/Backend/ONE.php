@@ -241,8 +241,18 @@ final class ONE extends AbstractDriver
 
     private function validationRows(): array
     {
+        // Older ONE deployments retain the existing gTLD workflow.
+        $hasScope = $this->pdo->query("SELECT 1 FROM schema_migrations
+            WHERE version = '022_registrant_verification'")->fetchColumn() !== false;
+        $scope = $hasScope
+            ? "JOIN one_validation_scope vs ON vs.registry_id = o.registry_id AND vs.domain_name = o.object_name
+                AND vs.reseller_id = o.reseller_id"
+            : "JOIN registry_tlds t ON t.registry_id = o.registry_id
+                AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE";
+        $policy = $hasScope ? 'vs.enforce_validation, vs.contact_verification_at'
+            : '1 AS enforce_validation, NULL AS contact_verification_at';
         $stmt = $this->pdo->query("
-            SELECT f.*, f.automation_id AS domain_id, v.id AS state_id, v.status AS state_status,
+            SELECT f.*, {$policy}, f.automation_id AS domain_id, v.id AS state_id, v.status AS state_status,
                 v.verification_key AS state_key, v.registrant_data_hash AS state_hash,
                 v.token_hash AS state_token_hash, v.domain_name AS state_domain,
                 EXISTS (SELECT 1 FROM registries other
@@ -253,12 +263,11 @@ final class ONE extends AbstractDriver
             FROM one_registration_feed f
             JOIN object_ownership o ON o.registry_id = f.registry_id AND o.object_name = f.domain_name
                 AND o.reseller_id = f.reseller_id AND o.object_type = 'domain'
-            JOIN registry_tlds t ON t.registry_id = o.registry_id AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1)
-                AND t.escrow_required = TRUE
+            {$scope}
             JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
             LEFT JOIN domain_validation v ON v.backend = 'ONE' AND v.domain_id = f.automation_id AND v.is_current = 1
             WHERE o.active = 1 AND o.domain_state = 'active'
-            ORDER BY f.automation_id");
+            ORDER BY enforce_validation DESC, f.automation_id");
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -297,12 +306,13 @@ final class ONE extends AbstractDriver
     {
         $rows = $this->validationRows();
         if ($rows === []) {
-            return []; // No setup required for a deployment without eligible gTLDs.
+            return [];
         }
         // Fail before any policy state is created if email confirmation is not configured.
         $this->validationSecret();
         $this->getValidationUrl('test');
-        if (!is_readable((string)($this->config['one']['manage_path'] ?? '/opt/namingo-reseller-api/bin/manage.php'))) {
+        if (array_filter($rows, static fn (array $row): bool => (bool)$row['enforce_validation'])
+            && !is_readable((string)($this->config['one']['manage_path'] ?? '/opt/namingo-reseller-api/bin/manage.php'))) {
             throw new RuntimeException('ONE validation management command is unavailable.');
         }
         $migration = $this->pdo->query("SELECT applied_at FROM schema_migrations WHERE version = '020_domain_validation'")->fetchColumn();
@@ -327,9 +337,10 @@ final class ONE extends AbstractDriver
             $row['verification_key'] = self::verificationKey($row);
             $row['validation'] = 0; // The confirmation endpoint writes the central state, not a billing flag.
             $row['validation_method'] = 'email';
+            $row['validation_email_only'] = !(bool)$row['enforce_validation'];
             $row['validation_deferred'] = !filter_var($row['registrant_email'], FILTER_VALIDATE_EMAIL)
                 || (bool)$row['ambiguous'] || empty($row['creation_date'])
-                || $row['registrar_expires_at'] === null
+                || (!$row['validation_email_only'] && $row['registrar_expires_at'] === null)
                 || ($row['state_id'] !== null && $row['state_domain'] !== $row['domain_name'])
                 || ($row['state_id'] === null && $row['public_rdds'] === null);
             $row['token'] = null;
@@ -354,7 +365,11 @@ final class ONE extends AbstractDriver
             $registration = $transferred !== null && $transferred > $created ? $transferred : $created;
             $row['trigger_hint'] = $transferred !== null && $transferred > $created ? 'transfer_in' : 'registration';
             // Legacy registrations start their first challenge at rollout, not with an already elapsed deadline.
-            $row['registered_at'] = $registration < $cutoff
+            $domainCutoff = $cutoff;
+            if ($row['validation_email_only'] && $row['contact_verification_at'] !== null) {
+                $domainCutoff = max($cutoff, new DateTimeImmutable($row['contact_verification_at'], new DateTimeZone('UTC')));
+            }
+            $row['registered_at'] = $registration < $domainCutoff
                 || $row['state_status'] === 'inactive' ? $registeredAt : $registration->format('Y-m-d H:i:s');
         }
         unset($row);

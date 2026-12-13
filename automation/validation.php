@@ -989,9 +989,10 @@ function runValidation(): int
 
             $template = validationEmailIsDue($state, $now);
             if ($template !== null && $token !== null) {
+                $emailOnlyReminder = $template === 'validation_reminder' && !empty($row['validation_email_only']);
                 $notificationKey = (string)$state['verification_key']
                     . ':' . (string)$state['registrant_data_hash']
-                    . ':' . $template;
+                    . ':' . $template . ($emailOnlyReminder ? ':email_only' : '');
                 if (!isset($attemptedNotifications[$notificationKey])) {
                     // The validation endpoint and token are contact-scoped.
                     // Send only once for all domains sharing this exact
@@ -1003,7 +1004,8 @@ function runValidation(): int
                         validationError($log, "Validation email is missing for {$row['domain_name']}.", $hadErrors);
                     } else {
                         try {
-                            $email = render_email_template($template, [
+                            $mailTemplate = $emailOnlyReminder ? 'validation_email' : $template;
+                            $email = render_email_template($mailTemplate, [
                                 'domain_name' => $row['domain_name'],
                                 'validation_url' => $driver->getValidationUrl($token),
                             ], $config);
@@ -1014,7 +1016,7 @@ function runValidation(): int
                                 ? 'email_sent_at'
                                 : 'reminder_sent_at';
                             $sentAt = validationFormat($now);
-                            foreach ($states as $groupState) {
+                            foreach ($states as $groupDomainId => $groupState) {
                                 if (!in_array($groupState['status'], ['pending', 'suspended'], true)
                                     || (string)$groupState['verification_key']
                                         !== (string)$state['verification_key']
@@ -1022,6 +1024,10 @@ function runValidation(): int
                                         (string)$groupState['registrant_data_hash'],
                                         (string)$state['registrant_data_hash']
                                     )) {
+                                    continue;
+                                }
+                                if ($template === 'validation_reminder'
+                                    && $emailOnlyReminder !== !empty($domains[$groupDomainId]['validation_email_only'])) {
                                     continue;
                                 }
                                 validationUpdate($pdo, (int)$groupState['id'], [
@@ -1039,7 +1045,7 @@ function runValidation(): int
             }
 
             $state = validationState($pdo, (int)$state['id']);
-            if (validationDate($state['deadline_at'], $now) <= $now) {
+            if (empty($row['validation_email_only']) && validationDate($state['deadline_at'], $now) <= $now) {
                 validationSuspend($pdo, $driver, $row, $state, $log, $hadErrors, $now);
             }
         }
