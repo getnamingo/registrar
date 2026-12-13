@@ -19,6 +19,10 @@ namespace Registrar\Backend;
 
 interface DriverInterface
 {
+    /**
+     * RDRP rows must provide the recorded Registered Name Holder email as
+     * registrant_email. Never substitute a billing or reseller account email.
+     */
     public function getWdrpDomains(string $currentDate): array;
 
     public function hasRdrpNotification(int $domainId, int $year): bool;

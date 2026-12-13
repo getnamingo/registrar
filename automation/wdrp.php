@@ -84,7 +84,8 @@ try {
 
             $creationDate = trim((string)($domain['creation_date'] ?? ''));
 
-            $to = trim((string)($domain['registrant_email'] ?? $domain['email'] ?? ''));
+            // RDRP contains registration data; never fall back to a billing/customer email.
+            $to = trim((string)($domain['registrant_email'] ?? ''));
 
             if ($domainName === '' || $creationDate === '') {
                 $log->warning('Skipping malformed RDRP row.');
@@ -92,7 +93,7 @@ try {
             }
 
             if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
-                $log->warning("Skipping {$domainName}: invalid or empty email.");
+                $log->warning("Skipping {$domainName}: missing or invalid registrant email; correct registration data before retrying.");
                 continue;
             }
 
@@ -162,8 +163,7 @@ try {
                         'registrant_phone' =>
                             $domain['registrant_phone'] ?? '',
 
-                        'registrant_email' =>
-                            $domain['registrant_email'] ?? $to,
+                        'registrant_email' => $to,
 
                         'creation_date' => $creationDate,
 
