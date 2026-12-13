@@ -843,7 +843,7 @@ Configure the private automation environment:
   Do not reuse ONE's application encryption key.
 - `ONE_VALIDATION_URL`: the full HTTPS URL of the contact confirmation
   endpoint in ONE, such as `https://registrar.example.com/validation`.
-  The endpoint must be implemented and deployed in ONE separately.
+  The existing ONE panel handles confirmation.
 - `ONE_VALIDATION_ROLLOUT_AT` (optional): fixed UTC startup date
   (`YYYY-MM-DD HH:MM:SS`) if the bridge migration was installed well before
   activation. Pre-rollout registrations receive a fresh challenge rather than
@@ -875,11 +875,20 @@ contacts under one account share a challenge. Incomplete feed data
 (including missing expiration dates) defers validation without resetting
 an existing challenge or deadline.
 
-Do not schedule ONE contact validation until ONE's confirmation endpoint
-is implemented, deployed and tested with actual email delivery in staging.
-Then schedule `validation.php` every 15 minutes. Keep only the supported
-jobs enabled; the existing standalone preview script is not a live ONE
-bridge.
+Schedule `validation.php` every 15 minutes after deploying ONE's confirmation
+page and testing mail delivery.
+
+For opted-in ccTLDs, deploy ONE migration `022_registrant_verification`
+and grant `SELECT` on `namingo_api.one_validation_scope` to the same automation
+user. Enable each suffix with
+`php bin/manage.php tld:verify-contacts REGISTRY_UUID TLD enabled` on ONE.
+Registrar uses its existing email flow for those registrations.
+ccTLD reminders use the confirmation email without a suspension warning.
+The configured ccTLD verification scope does not authorize registry holds.
+Apply each registry's verification and data-handling rules when enabling a suffix.
+
+Keep only the supported jobs enabled; the existing standalone preview script
+is not a live ONE bridge.
 Contact verification is email-based, not a substitute for other required
 registration-data accuracy checks.
 
