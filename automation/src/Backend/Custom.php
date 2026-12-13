@@ -28,7 +28,9 @@ use RuntimeException;
  * Acme and set $config['escrow']['backend'] = 'Acme'.
  *
  * Normalize returned rows as follows:
- * - WDRP / ERRP: domain_name, expires_at, email
+ * - WDRP: domain_id, domain_name, creation_date, expires_at, registrant_email
+ *   (actual registrant contact, never a generic billing or reseller email)
+ * - ERRP: domain_name, expires_at, email
  * - validation rows: every active, unexpired domain with domain_name,
  *   registrant_email, validation, registered_at, verification_key and
  *   contact_data/registrant_data arrays used for exact hashing
