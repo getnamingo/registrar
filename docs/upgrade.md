@@ -2,7 +2,7 @@
 
 ## Universal Upgrade System
 
-Namingo Registrar v1.2.3 and later use the universal upgrade script.
+Namingo Registrar v1.2.3 and later use the universal upgrade script for FOSSBilling, WHMCS and custom deployments. Namingo One installations use the same public entry point but are automatically routed to the canonical Namingo One upgrader; the legacy version and migration rules do not apply. See [Namingo One installation and upgrades](install-one.md).
 
 To upgrade from v1.2.3 or any later version to the latest release:
 

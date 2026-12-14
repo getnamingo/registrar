@@ -17,6 +17,8 @@ MIN_SUPPORTED_VERSION="1.2.3"
 TARGET_OVERRIDE=""
 USE_MAIN=0
 ASSUME_YES=0
+UPGRADE_PLATFORM=auto
+ONE_LOCAL=0
 
 STAGING_DIR=""
 SUCCESS=0
@@ -40,6 +42,63 @@ die() {
     exit 1
 }
 
+# Keep the public registrar entry point self-contained (including bash <(...)).
+# Delegate all Namingo One provisioning and migration work to its canonical scripts.
+run_namingo_one() (
+    local action=$1 entry_script=$2 arg work archive=""
+    shift 2
+    for arg in "$@"; do
+        if [[ "$arg" == local ]]; then
+            [[ -f "$entry_script" ]] || die "Local mode requires a saved registrar script beside reseller-main.zip."
+            archive="$(cd -- "$(dirname -- "$entry_script")" && pwd -P)/reseller-main.zip"
+            [[ -f "$archive" ]] || die "Local archive not found: $archive"
+        fi
+    done
+    umask 077
+    work=$(mktemp -d "${TMPDIR:-/tmp}/namingo-one-${action}.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ -n "$archive" ]]; then
+        if ! command -v unzip >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y unzip
+        fi
+        unzip -p "$archive" "reseller-main/deploy/$action.sh" >"$work/$action.sh" \
+            || die "Cannot read deploy/$action.sh from reseller-main.zip."
+        ln -s -- "$archive" "$work/reseller-main.zip"
+    else
+        local url="https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/$action.sh"
+        if command -v curl >/dev/null; then
+            curl -fsSL --retry 3 "$url" -o "$work/$action.sh"
+        elif command -v wget >/dev/null; then
+            wget -qO "$work/$action.sh" "$url"
+        else
+            die "Install curl or wget to download the Namingo One entry point."
+        fi
+    fi
+    [[ -s "$work/$action.sh" ]] || die "Namingo One entry point is empty."
+    bash "$work/$action.sh" --registrar "$@"
+)
+
+# Never send a Namingo One database through the legacy registrar migrations.
+select_upgrade_platform() {
+    local requested=$1 one_present=$2 legacy_present=$3
+    case "$requested" in
+        one|legacy) printf '%s\n' "$requested" ;;
+        auto)
+            if [[ "$one_present" == 1 && "$legacy_present" == 1 ]]; then
+                die "Both Namingo One and legacy registrar layouts exist. Choose --one or --legacy."
+            elif [[ "$one_present" == 1 ]]; then
+                printf '%s\n' one
+            else
+                printf '%s\n' legacy
+            fi
+            ;;
+        *) die "Unknown upgrade platform." ;;
+    esac
+}
+
 usage() {
     cat <<EOF
 Usage: $0 [options]
@@ -49,7 +108,13 @@ Options:
                    published in the repository VERSION file.
   --main           Deploy GitHub main; run migrations through main/VERSION.
   -y, --yes        Do not ask for confirmation.
+  --one            Upgrade Namingo One (registrar mode), using current main.
+  --legacy         Upgrade the existing FOSSBilling/WHMCS/custom registrar layout.
+  local            Namingo One only: use reseller-main.zip beside this saved script.
   -h, --help       Show this help.
+
+Namingo One is detected automatically. If both layouts exist, select one explicitly.
+--target is only for legacy registrar releases; Namingo One uses its own upgrader.
 
 Examples:
   $0
@@ -74,6 +139,18 @@ while [[ $# -gt 0 ]]; do
 
         -y|--yes)
             ASSUME_YES=1
+            shift
+            ;;
+
+        --one|--legacy)
+            [[ "$UPGRADE_PLATFORM" == auto ]] || die "Choose only one of --one or --legacy."
+            UPGRADE_PLATFORM="${1#--}"
+            shift
+            ;;
+
+        local)
+            [[ "$ONE_LOCAL" == 0 ]] || die "Duplicate local argument."
+            ONE_LOCAL=1
             shift
             ;;
 
@@ -196,9 +273,26 @@ cleanup() {
     return "$rc"
 }
 
-trap cleanup EXIT
-
 require_root
+
+one_present=0
+legacy_present=0
+if [[ -e /opt/namingo-reseller-api || -L /opt/namingo-reseller-api || -e /etc/systemd/system/namingo-reseller-api.service ]]; then
+    one_present=1
+fi
+[[ ! -d "$INSTALL_DIR" ]] || legacy_present=1
+platform=$(select_upgrade_platform "$UPGRADE_PLATFORM" "$one_present" "$legacy_present")
+if [[ "$platform" == one ]]; then
+    [[ -z "$TARGET_OVERRIDE" ]] || die "--target is only supported by the legacy registrar upgrader."
+    one_args=()
+    [[ "$ONE_LOCAL" == 0 ]] || one_args+=(local)
+    log "Upgrading Namingo One (registrar mode)"
+    run_namingo_one upgrade "${BASH_SOURCE[0]}" "${one_args[@]}"
+    exit 0
+fi
+[[ "$ONE_LOCAL" == 0 ]] || die "local is only supported by the Namingo One upgrader."
+
+trap cleanup EXIT
 
 for cmd in \
     git \
