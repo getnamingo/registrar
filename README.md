@@ -54,7 +54,9 @@ The recommended way to install Namingo Registrar is with the automated installer
 bash <(wget -qO- https://namingo.org/registrar-install.sh)
 ```
 
-After installation, follow the [Configuration Guide](docs/configuration.md) to complete your setup.
+Choose FOSSBilling, WHMCS, Custom, or **Namingo One** (the integrated panel and API). Namingo One uses the same installer as the [Namingo One / Reseller repository](https://github.com/getnamingo/reseller), with registrar mode selected automatically. It requires Ubuntu 26.04 or Debian 13 and separate panel and API hostnames. Its own license and commercial-use terms apply.
+
+For Namingo One, see the [installation guide](docs/install-one.md). For the other platforms, follow the [Configuration Guide](docs/configuration.md) to complete your setup.
 
 For additional help, see the installation guides for [FOSSBilling](docs/install-fossbilling.md), [WHMCS](docs/install-whmcs.md), or [custom integrations](docs/install-custom.md).
 
@@ -63,7 +65,7 @@ For migration assistance between **FOSSBilling, WHMCS, or a custom platform**, c
 ### Upgrade
 
 > [!IMPORTANT]
-> Billing systems and integration modules are **not** upgraded automatically.
+> FOSSBilling/WHMCS cores and third-party integration modules are not upgraded automatically. Namingo One is upgraded by its own deployment script, including the panel, API and database migrations.
 >
 > See the **[Upgrade Guide](docs/upgrade.md#upgrade-to-namingo-registrar-v129)** for billing and module upgrade instructions.
 
@@ -74,6 +76,8 @@ Upgrade to the latest release with:
 ```bash
 bash <(wget -qO- https://namingo.org/registrar-upgrade.sh)
 ```
+
+Namingo One installations are detected automatically and upgraded from the shared project’s current `main`, preserving registrar mode and configuration. If both layouts exist, use `--one` or `--legacy`. See [Namingo One installation and upgrades](docs/install-one.md).
 
 #### Legacy releases
 

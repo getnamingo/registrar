@@ -19,6 +19,45 @@ warn() { printf "\n\033[1;33m[WARN]\033[0m %s\n" "$*"; }
 err() { printf "\n\033[1;31m[ERR]\033[0m %s\n" "$*" >&2; }
 die() { err "$*"; exit 1; }
 
+# Keep the public registrar entry point self-contained (including bash <(...)).
+# Delegate all Namingo One provisioning and migration work to its canonical scripts.
+run_namingo_one() (
+    local action=$1 entry_script=$2 arg work archive=""
+    shift 2
+    for arg in "$@"; do
+        if [[ "$arg" == local ]]; then
+            [[ -f "$entry_script" ]] || die "Local mode requires a saved registrar script beside reseller-main.zip."
+            archive="$(cd -- "$(dirname -- "$entry_script")" && pwd -P)/reseller-main.zip"
+            [[ -f "$archive" ]] || die "Local archive not found: $archive"
+        fi
+    done
+    umask 077
+    work=$(mktemp -d "${TMPDIR:-/tmp}/namingo-one-${action}.XXXXXX")
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ -n "$archive" ]]; then
+        if ! command -v unzip >/dev/null; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y unzip
+        fi
+        unzip -p "$archive" "reseller-main/deploy/$action.sh" >"$work/$action.sh" \
+            || die "Cannot read deploy/$action.sh from reseller-main.zip."
+        ln -s -- "$archive" "$work/reseller-main.zip"
+    else
+        local url="https://raw.githubusercontent.com/getnamingo/reseller/main/deploy/$action.sh"
+        if command -v curl >/dev/null; then
+            curl -fsSL --retry 3 "$url" -o "$work/$action.sh"
+        elif command -v wget >/dev/null; then
+            wget -qO "$work/$action.sh" "$url"
+        else
+            die "Install curl or wget to download the Namingo One entry point."
+        fi
+    fi
+    [[ -s "$work/$action.sh" ]] || die "Namingo One entry point is empty."
+    bash "$work/$action.sh" --registrar "$@"
+)
+
 install_epp_profiles() {
     local billing=$1 path=$2 profile installer url
     local profiles="${NAMINGO_EPP_PROFILES:-}"
@@ -91,6 +130,7 @@ install_dns_module() {
 # ---------- Command-line options ----------
 REGISTRAR_SOURCE="release"
 BETA_FEATURES=0
+ONE_ARGS=()
 
 for arg in "$@"; do
   case "$arg" in
@@ -100,12 +140,17 @@ for arg in "$@"; do
     --beta)
       BETA_FEATURES=1
       ;;
+    local|--dev)
+      ONE_ARGS+=("$arg")
+      ;;
     -h|--help)
-      echo "Usage: $0 [--main] [--beta]"
+      echo "Usage: $0 [--main] [--beta] [local] [--dev]"
       echo
       echo "  --main    Install Namingo Registrar services from the current main branch"
       echo "            instead of the bundled release version."
       echo "  --beta    Show experimental Loom and PNLCS billing systems in the installer menu."
+      echo "  local     Namingo One only: use reseller-main.zip beside this saved script."
+      echo "  --dev     Namingo One only: use Caddy internal HTTPS for a private lab."
       exit 0
       ;;
     *)
@@ -654,9 +699,10 @@ echo
 echo "  1) FOSSBilling – free & open-source"
 echo "  2) WHMCS       – commercial billing platform"
 echo "  3) Custom      – use your own billing platform"
+echo "  4) Namingo One – integrated registrar panel and API"
 if [[ "$BETA_FEATURES" -eq 1 ]]; then
-  echo "  4) Loom        – lightweight panel (beta)"
-  echo "  5) PNLCS       – open-source billing platform (beta)"
+  echo "  5) Loom        – lightweight panel (beta)"
+  echo "  6) PNLCS       – open-source billing platform (beta)"
 fi
 echo "  c) Cancel"
 echo
@@ -665,12 +711,17 @@ choice="${NAMINGO_BILLING_SYSTEM:-}"
 if [[ -n "$choice" ]]; then
   case "${choice,,}" in
     1|foss|fossbilling) choice=1 ;;
-    *) die "NAMINGO_BILLING_SYSTEM supports only fossbilling for unattended installation." ;;
+    4|one|namingo-one) choice=4 ;;
+    *) die "NAMINGO_BILLING_SYSTEM supports fossbilling or one (Namingo One remains interactive)." ;;
   esac
 elif [[ "$BETA_FEATURES" -eq 1 ]]; then
-  read -rp "Enter your choice [1/2/3/4/5/c]: " choice
+  read -rp "Enter your choice [1/2/3/4/5/6/c]: " choice
 else
-  read -rp "Enter your choice [1/2/3/c]: " choice
+  read -rp "Enter your choice [1/2/3/4/c]: " choice
+fi
+
+if [[ "$choice" != 4 && "$choice" != [cC] && ${#ONE_ARGS[@]} -ne 0 ]]; then
+    die "local and --dev are only available for Namingo One."
 fi
 
 case "$choice" in
@@ -1445,7 +1496,11 @@ echo "Namingo Registrar is ready for final configuration."
                     exit 1
                 fi
                 ;;
-            c|C)
+            4)
+        echo "Namingo One selected (registrar mode)."
+        run_namingo_one install "${BASH_SOURCE[0]}" "${ONE_ARGS[@]}"
+        ;;
+    c|C)
                 echo "Installation cancelled."
                 exit 0
                 ;;
@@ -1455,7 +1510,7 @@ echo "Namingo Registrar is ready for final configuration."
                 ;;
         esac
         ;;
-    4)
+    5)
         [[ "$BETA_FEATURES" -eq 1 ]] || die "Loom beta installer is disabled. Re-run with --beta."
         echo "Loom selected."
 detect_ips
@@ -1844,7 +1899,7 @@ EOF
         echo "3. Then enable automation by adding:"
         echo "   * * * * * /usr/bin/php8.5 /opt/registrar/automation/cron.php 1>> /dev/null 2>&1"
         ;;
-    5)
+    6)
         [[ "$BETA_FEATURES" -eq 1 ]] || die "PNLCS beta installer is disabled. Re-run with --beta."
 
         echo "PNLCS selected (beta)."
