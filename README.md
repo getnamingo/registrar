@@ -8,7 +8,7 @@ Open source ICANN-accredited domain registrar management system.
 
 ## Introduction
 
-**Namingo Registrar** is an open-source domain registrar management system built for ICANN-accredited registrars. It helps you manage domains efficiently, stay compliant with ICANN requirements, and reduce operational costs, with integrations for [FOSSBilling](https://fossbilling.org/), [WHMCS](https://www.whmcs.com/), and [PNLCS](https://github.com/Panelica/pnlcs) to fit different billing and operational workflows.
+**Namingo Registrar** is an open-source domain registrar management system built for ICANN-accredited registrars. It helps you manage domains efficiently, stay compliant with ICANN requirements, and reduce operational costs, with integrations for [FOSSBilling](https://fossbilling.org/), [WHMCS](https://www.whmcs.com/), [Namingo One](https://namingo.org), and [PNLCS](https://github.com/Panelica/pnlcs) to fit different billing and operational workflows.
 
 ## Get Involved
 
