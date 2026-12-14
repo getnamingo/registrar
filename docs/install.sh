@@ -1496,11 +1496,7 @@ echo "Namingo Registrar is ready for final configuration."
                     exit 1
                 fi
                 ;;
-            4)
-        echo "Namingo One selected (registrar mode)."
-        run_namingo_one install "${BASH_SOURCE[0]}" "${ONE_ARGS[@]}"
-        ;;
-    c|C)
+            c|C)
                 echo "Installation cancelled."
                 exit 0
                 ;;
@@ -2094,6 +2090,10 @@ EOF
         echo "   $INSTALL_PATH/.env"
         echo
         echo "PNLCS beta installation is complete."
+        ;;
+    4)
+        echo "Namingo One selected (registrar mode)."
+        run_namingo_one install "${BASH_SOURCE[0]}" "${ONE_ARGS[@]}"
         ;;
     c|C)
         echo "Installation cancelled."
