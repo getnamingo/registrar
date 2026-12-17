@@ -46,6 +46,13 @@ try {
     // Match the final state written by the normal FOSSBilling installer.
     (new \FOSSBilling\UpdateFinalization())->writeCompleteState();
 
+    // Ensure maintenance mode is disabled after a fresh installation.
+    \FOSSBilling\Config::setProperty('maintenance_mode', [
+        'enabled' => false,
+        'allowed_urls' => [],
+        'allowed_ips' => [],
+    ]);
+
     echo "FOSSBilling initialized and client fields configured.\n";
 
 } catch (Throwable $e) {
