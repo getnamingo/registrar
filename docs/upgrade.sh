@@ -1046,7 +1046,7 @@ composer_sync() {
 
     cd "$dir"
 
-    if [[ -f composer.lock ]]; then
+    if [[ -f "${STAGING_DIR}/${dir##*/}/composer.lock" ]]; then
 
         COMPOSER_ALLOW_SUPERUSER=1 \
             composer install \
