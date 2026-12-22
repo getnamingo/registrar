@@ -726,17 +726,23 @@ final class WHMCS extends AbstractDriver
         $stmt->execute(['cid' => $row['cid']]);
     }
 
-    public function getEppConfiguration(string $domain): array
+    public function getValidationEppClient(array $row, array $state): object
+    {
+        return \epp_client($this->getEppConfiguration((string)$row['domain_name'], true));
+    }
+
+    public function getEppConfiguration(string $domain, bool $activeOnly = false): array
     {
         $tld = \getLastTldFromDomain($domain);
         $registrar = \getRegistryExtensionByTld($tld);
 
         try {
+            $statusFilter = $activeOnly ? "status = 'Active'" : "status <> 'Cancelled'";
             $stmt = $this->pdo->prepare("
                 SELECT DISTINCT registrar
                 FROM tbldomains
                 WHERE domain = :domain
-                  AND status <> 'Cancelled'
+                  AND {$statusFilter}
                   AND TRIM(registrar) <> ''
             ");
             $stmt->execute(['domain' => rtrim($domain, '.')]);
