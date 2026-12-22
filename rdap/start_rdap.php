@@ -78,6 +78,16 @@ $log->info('server started.');
 // Handle incoming HTTP requests
 $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapter, $rateLimiter) {
     $remoteAddr = $request->server['remote_addr'];
+
+    // Trust forwarded client IPs only from a local reverse proxy
+    if (in_array($remoteAddr, ['127.0.0.1', '::1'], true)) {
+        $forwarded = explode(',', $request->header['x-forwarded-for'] ?? '');
+        $clientIp = trim(end($forwarded));
+        if (filter_var($clientIp, FILTER_VALIDATE_IP) !== false) {
+            $remoteAddr = inet_ntop(inet_pton($clientIp));
+        }
+    }
+
     if (($c['rately'] == true) && ($rateLimiter->isRateLimited('rdap', $remoteAddr, $c['limit'], $c['period']))) {
         $log->error('rate limit exceeded for ' . $remoteAddr);
         $response->header('Content-Type', 'application/rdap+json');
