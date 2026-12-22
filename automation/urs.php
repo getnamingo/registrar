@@ -30,7 +30,7 @@ $log = setupLogger($logFilePath, 'URS');
 $log->info('job started.');
 
 try {
-    $dbh = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']}", $config['db']['username'], $config['db']['password']);
+    $dbh = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']};charset=utf8mb4", $config['db']['username'], $config['db']['password']);
     $dbh->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $driver = DriverFactory::create($dbh, $config, $log);
 } catch (Throwable $e) {

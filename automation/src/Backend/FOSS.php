@@ -1043,7 +1043,7 @@ final class FOSS extends AbstractDriver
         $di = include '/var/www/di.php';
 
         $dbConfig = \FOSSBilling\Config::getProperty('db', []);
-        $dsn = 'mysql:host=' . $dbConfig['host'] . ';port=' . $dbConfig['port'] . ';dbname=' . $dbConfig['name'];
+        $dsn = 'mysql:host=' . $dbConfig['host'] . ';port=' . $dbConfig['port'] . ';dbname=' . $dbConfig['name'] . ';charset=utf8mb4';
 
         $this->fossPdo = new PDO($dsn, $dbConfig['user'], $dbConfig['password']);
         $this->fossPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
