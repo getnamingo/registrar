@@ -77,6 +77,15 @@ $log->info('server started.');
 
 // Handle incoming HTTP requests
 $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapter, $rateLimiter) {
+    $remoteAddr = $request->server['remote_addr'];
+    if (($c['rately'] == true) && ($rateLimiter->isRateLimited('rdap', $remoteAddr, $c['limit'], $c['period']))) {
+        $log->error('rate limit exceeded for ' . $remoteAddr);
+        $response->header('Content-Type', 'application/rdap+json');
+        $response->status(429);
+        $response->end(json_encode(['error' => 'Rate limit exceeded. Please try again later.']));
+        return;
+    }
+
     // Get a PDO connection from the pool
     try {
         $pdo = $pool->get();
@@ -88,14 +97,7 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         $response->header('Content-Type', 'application/rdap+json');
         $response->status(500);
         $response->end(json_encode(['error' => 'Database failure. Please try again later.']));
-    }
-
-    $remoteAddr = $request->server['remote_addr'];
-    if (($c['rately'] == true) && ($rateLimiter->isRateLimited('rdap', $remoteAddr, $c['limit'], $c['period']))) {
-        $log->error('rate limit exceeded for ' . $remoteAddr);
-        $response->header('Content-Type', 'application/rdap+json');
-        $response->status(429);
-        $response->end(json_encode(['error' => 'Rate limit exceeded. Please try again later.']));
+        return;
     }
 
     try {

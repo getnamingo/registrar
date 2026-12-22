@@ -82,8 +82,6 @@ $server->on('connect', function ($server, $fd) use ($log) {
 
 // Register a callback to handle incoming requests
 $server->on('receive', function ($server, $fd, $reactorId, $data) use ($c, $pool, $log, $rateLimiter, $adapter, $privacy) {
-    // Get a PDO connection from the pool
-    $pdo = $pool->get();
     $parsedQuery = parseQuery($data);
     $queryData = $parsedQuery['data'];
     
@@ -96,6 +94,9 @@ $server->on('receive', function ($server, $fd, $reactorId, $data) use ($c, $pool
         $server->close($fd);
         return;
     }
+
+    // Get a PDO connection from the pool
+    $pdo = $pool->get();
 
     // Handle the WHOIS query
     try {
