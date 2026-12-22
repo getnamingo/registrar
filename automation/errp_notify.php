@@ -33,7 +33,7 @@ $log = setupLogger($logFilePath, 'ERRP_NOTIFY');
 $log->info('job started.');
 
 try {
-    $pdo = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']}", $config['db']['username'], $config['db']['password']);
+    $pdo = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']};charset=utf8mb4", $config['db']['username'], $config['db']['password']);
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $driver = DriverFactory::create($pdo, $config, $log);
 } catch (Throwable $e) {

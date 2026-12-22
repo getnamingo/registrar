@@ -577,7 +577,7 @@ function runRestoredNamesAccuracy(): int
 
     try {
         $pdo = new PDO(
-            "mysql:host={$config['db']['host']};dbname={$config['db']['dbname']}",
+            "mysql:host={$config['db']['host']};dbname={$config['db']['dbname']};charset=utf8mb4",
             $config['db']['username'],
             $config['db']['password'],
             [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]

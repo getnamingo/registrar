@@ -320,12 +320,19 @@ class WHMCS implements EscrowInterface {
 
     private function cleanText(string $text, bool $isEmail = false): string
     {
+        if (preg_match('//u', $text) !== 1) {
+            throw new \UnexpectedValueException('Escrow contact data is not valid UTF-8.');
+        }
+
         $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         if (class_exists('Transliterator')) {
             $text = transliterator_transliterate('Any-Latin; Latin-ASCII', $text);
         } else {
             $text = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
+        }
+        if ($text === false) {
+            throw new \UnexpectedValueException('Escrow contact text transliteration failed.');
         }
 
         // Allow @ and _ only if it is an email address
@@ -335,7 +342,12 @@ class WHMCS implements EscrowInterface {
             $text = preg_replace('/[^\p{L}\p{N}\s\-\.\/]/u', '', $text);
         }
 
-        return trim(preg_replace('/\s+/', ' ', $text));
+        if ($text === null) {
+            throw new \UnexpectedValueException('Escrow contact text sanitization failed.');
+        }
+
+        return trim(preg_replace('/\s+/', ' ', $text)
+            ?? throw new \UnexpectedValueException('Escrow contact text normalization failed.'));
     }
 
     private function splitCsvIfTooLarge(string $path, int $maxLines = 1_000_000, int $maxBytes = 1_000_000_000): void

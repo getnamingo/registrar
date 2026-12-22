@@ -32,7 +32,7 @@ $log->info('job started.');
 
 // Set up database connection
 try {
-    $pdo = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']}", $config['db']['username'], $config['db']['password']);
+    $pdo = new PDO("mysql:host={$config['db']['host']};dbname={$config['db']['dbname']};charset=utf8mb4", $config['db']['username'], $config['db']['password']);
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 } catch (PDOException $e) {
     $log->error('Database connection error: ' . $e->getMessage());
@@ -68,7 +68,12 @@ if ((int)$spec === 2007) {
         'backend' => $config['escrow']['backend'],
         'ianaID' => $config['escrow']['ianaID'],
     ]);
-    $escrowGenerator->generateRDE($config['escrow']['ianaID']);
+    try {
+        $escrowGenerator->generateRDE($config['escrow']['ianaID']);
+    } catch (UnexpectedValueException) {
+        $log->error('RDE CSV generation failed: invalid data or text conversion error. Deposit not submitted.');
+        exit(1);
+    }
     $log->info('RDE CSV generation finished.');
 } else {
     $log->error("Error: Escrow specification must be 2007 or 2024.");
