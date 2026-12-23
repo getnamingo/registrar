@@ -64,6 +64,26 @@ function validationPreview(string $domain, string $action, array $details = []):
     ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
 }
 
+function validationPreviewAdmin(string $domain, string $event, ?DateTimeImmutable $due = null): void
+{
+    global $config;
+
+    if (($config['validation_admin_notifications'] ?? false) !== true) {
+        return;
+    }
+
+    $to = $config['cron_alert_email'] ?? $config['email']['reply-to'] ?? '';
+    if (filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        $details = ['to' => $to, 'subject' => "Namingo validation: {$event} for {$domain}"];
+        if ($due !== null) {
+            $details['due_at_utc'] = validationFormat($due);
+            validationPreview($domain, 'forecast admin email if the event occurs', $details);
+        } else {
+            validationPreview($domain, 'send admin email (assumed successful)', $details);
+        }
+    }
+}
+
 function validationEppUpdate(object $epp, array $params): mixed
 {
     // Reflect assumed-success EPP updates in the in-memory registry snapshot.
@@ -469,6 +489,7 @@ function validationSuspend(
 ): void {
     $domain = (string)$row['domain_name'];
     $epp = null;
+    $holdChanged = false;
     try {
         $epp = epp_client($driver->getEppConfiguration($domain));
         $statuses = validationRegistryStatuses($epp, $domain);
@@ -495,6 +516,9 @@ function validationSuspend(
             validationUpdate($pdo, (int)$state['id'], [$ownershipField => 1]);
             $state[$ownershipField] = 1;
             ++$effective;
+            if ($status === 'clientHold') {
+                $holdChanged = true;
+            }
             $log->info("Validation added {$status} to {$domain}.");
         }
         if ($effective === 2) {
@@ -511,6 +535,9 @@ function validationSuspend(
         if ($epp !== null) {
             epp_client_logout($epp);
         }
+    }
+    if ($holdChanged) {
+        validationPreviewAdmin($domain, 'Suspension applied (clientHold)');
     }
 }
 
@@ -529,6 +556,7 @@ function validationRestore(
     }
     $domain = (string)$row['domain_name'];
     $epp = null;
+    $holdChanged = false;
     try {
         $epp = epp_client($driver->getEppConfiguration($domain));
         $statuses = validationRegistryStatuses($epp, $domain);
@@ -551,6 +579,9 @@ function validationRestore(
                         : 'invalid response';
                     throw new RuntimeException("EPP remove {$status} failed for {$domain}: {$reason}");
                 }
+                if ($status === 'clientHold') {
+                    $holdChanged = true;
+                }
                 $log->info("Validation removed its {$status} from {$domain}.");
             }
             validationUpdate($pdo, (int)$state['id'], [$ownershipField => 0]);
@@ -567,6 +598,9 @@ function validationRestore(
         if ($epp !== null) {
             epp_client_logout($epp);
         }
+    }
+    if ($holdChanged) {
+        validationPreviewAdmin($domain, 'Suspension lifted (clientHold removed)');
     }
     return validationState($pdo, (int)$state['id']);
 }
@@ -1144,6 +1178,10 @@ function runValidation(): int
                                     'last_error' => null,
                                 ]);
                             }
+                            validationPreviewAdmin(
+                                $row['domain_name'],
+                                $template === 'validation_email' ? 'Validation email sent' : 'Validation reminder sent'
+                            );
                         } catch (Throwable $e) {
                             $message = "Validation email failed for {$row['domain_name']}: {$e->getMessage()}";
                             validationUpdate($pdo, (int)$state['id'], ['last_error' => $message]);
@@ -1208,6 +1246,7 @@ function runValidation(): int
                         'due_at_utc' => validationFormat($deadline),
                         'ensure_statuses' => ['clientHold', 'clientTransferProhibited'],
                     ]);
+                    validationPreviewAdmin($state['domain_name'], 'Suspension applied (clientHold)', $deadline);
                 }
                 if (empty($state['token_hash']) || empty($state['email_sent_at'])) {
                     continue;
@@ -1221,6 +1260,7 @@ function runValidation(): int
                         'due_at_utc' => validationFormat($due), 'to' => $row['registrant_email'] ?? '',
                         'template' => 'validation_reminder',
                     ]);
+                    validationPreviewAdmin($state['domain_name'], 'Validation reminder sent', $due);
                 }
             }
         }
