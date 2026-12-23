@@ -92,6 +92,21 @@ function validationError(object $log, string $message, bool &$hadErrors): void
     fwrite(STDERR, $message . PHP_EOL);
 }
 
+function validationNotifyAdmin(object $log, string $domain, string $event): void
+{
+    global $config;
+
+    $to = $config['cron_alert_email'] ?? $config['email']['reply-to'] ?? '';
+    if (filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        $message = "{$event} for {$domain}";
+        try {
+            send_email($to, "Namingo validation: {$message}", $message . '.', $config, $log);
+        } catch (Throwable $e) {
+            $log->warning("Validation admin notification failed for {$domain}: " . $e->getMessage());
+        }
+    }
+}
+
 function validationUpdate(PDO $pdo, int $id, array $fields): void
 {
     $allowed = [
@@ -387,6 +402,7 @@ function validationSuspend(
 ): void {
     $domain = (string)$row['domain_name'];
     $epp = null;
+    $holdChanged = false;
     try {
         $epp = method_exists($driver, 'getValidationEppClient')
             ? $driver->getValidationEppClient($row, $state)
@@ -415,6 +431,9 @@ function validationSuspend(
             if ($result['validation_changed'] ?? true) {
                 validationUpdate($pdo, (int)$state['id'], [$ownershipField => 1]);
                 $state[$ownershipField] = 1;
+                if ($status === 'clientHold' && (int)$result['code'] === 1000) {
+                    $holdChanged = true;
+                }
                 $log->info("Validation added {$status} to {$domain}.");
             }
             ++$effective;
@@ -434,6 +453,9 @@ function validationSuspend(
             epp_client_logout($epp);
         }
     }
+    if ($holdChanged) {
+        validationNotifyAdmin($log, $domain, 'Suspension applied (clientHold)');
+    }
 }
 
 function validationRestore(
@@ -451,6 +473,7 @@ function validationRestore(
     }
     $domain = (string)$row['domain_name'];
     $epp = null;
+    $holdChanged = false;
     try {
         $epp = method_exists($driver, 'getValidationEppClient')
             ? $driver->getValidationEppClient($row, $state)
@@ -475,6 +498,10 @@ function validationRestore(
                         : 'invalid response';
                     throw new RuntimeException("EPP remove {$status} failed for {$domain}: {$reason}");
                 }
+                if ($status === 'clientHold' && (int)$result['code'] === 1000
+                    && ($result['validation_changed'] ?? true)) {
+                    $holdChanged = true;
+                }
                 $log->info("Validation removed its {$status} from {$domain}.");
             }
             validationUpdate($pdo, (int)$state['id'], [$ownershipField => 0]);
@@ -491,6 +518,9 @@ function validationRestore(
         if ($epp !== null) {
             epp_client_logout($epp);
         }
+    }
+    if ($holdChanged) {
+        validationNotifyAdmin($log, $domain, 'Suspension lifted (clientHold removed)');
     }
     return validationState($pdo, (int)$state['id']);
 }
@@ -1035,6 +1065,11 @@ function runValidation(): int
                                     'last_error' => null,
                                 ]);
                             }
+                            validationNotifyAdmin(
+                                $log,
+                                $row['domain_name'],
+                                $template === 'validation_email' ? 'Validation email sent' : 'Validation reminder sent'
+                            );
                         } catch (Throwable $e) {
                             $message = "Validation email failed for {$row['domain_name']}: {$e->getMessage()}";
                             validationUpdate($pdo, (int)$state['id'], ['last_error' => $message]);
