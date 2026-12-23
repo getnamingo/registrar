@@ -31,11 +31,22 @@ final class ONE implements WhoisInterface
             return;
         }
 
-        $record = $this->findDomain($pdo, $domain);
+        try {
+            $record = $this->findDomain($pdo, $domain);
+        } catch (\PDOException $e) {
+            // Older ONE accounts only have access to the original public feed columns.
+            if (($e->errorInfo[1] ?? null) !== 1143) {
+                throw $e;
+            }
+            $record = $this->findDomain($pdo, $domain, false);
+        }
         if ($record === null) {
             $server->send($fd, "NOT FOUND\r\n");
         } else {
             $data = json_decode($record['public_rdds'] ?? '{}', true) ?: [];
+            if ($privacy && !empty($data['handle'])) {
+                $data['handle'] = 'REDACTED';
+            }
             $lines = [
                 'Domain Name: ' . strtoupper($record['object_name']),
                 'Registrar WHOIS Server: ' . $c['registrar_whois'],
@@ -69,6 +80,12 @@ final class ONE implements WhoisInterface
             if (!empty($data['secureDNS']['dsData'])) {
                 $lines[] = 'DNSSEC: signedDelegation';
             }
+            if (!empty($record['registrant_state'])) {
+                $lines[] = 'Registrant State/Province: ' . str_replace(["\r", "\n"], '', $record['registrant_state']);
+            }
+            if (!empty($record['registrant_country'])) {
+                $lines[] = 'Registrant Country: ' . strtoupper(str_replace(["\r", "\n"], '', $record['registrant_country']));
+            }
             if (!empty($c['contact_uri'])) {
                 $lines[] = 'Registrant Email: ' . whoisContactUrl($c, $domain);
             }
@@ -101,10 +118,11 @@ final class ONE implements WhoisInterface
             : null;
     }
 
-    private function findDomain(PDOProxy $pdo, string $domain): ?array
+    private function findDomain(PDOProxy $pdo, string $domain, bool $includeLocation = true): ?array
     {
+        $location = $includeLocation ? 'f.registrant_state, f.registrant_country,' : '';
         // Iterate registries so the full ownership primary key can be used for each lookup.
-        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, f.public_rdds,
+        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, f.public_rdds, {$location}
                    DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_exdate
             FROM registries r STRAIGHT_JOIN object_ownership o
                 ON o.registry_id = r.id AND o.object_type = 'domain' AND o.object_name = ?

@@ -745,7 +745,14 @@ GRANT SELECT (registry_id, object_type, object_name, reseller_id, active, domain
     ON namingo_api.object_ownership TO 'one_rdds'@'127.0.0.1';
 GRANT SELECT (automation_id, registry_id, domain_name, reseller_id, registrar_expires_at, public_rdds)
     ON namingo_api.one_registration_feed TO 'one_rdds'@'127.0.0.1';
+GRANT SELECT (registrant_state, registrant_country)
+    ON namingo_api.one_registration_feed TO 'one_rdds'@'127.0.0.1';
 ```
+
+For existing ONE installations, apply the last grant to the WHOIS account
+to publish registrant state/province and country. With the previous grants,
+WHOIS omits those fields and still honors the privacy setting for the domain ID.
+RDAP does not require the last grant.
 
 The drivers read the same public JSON as `one_rdds_domains`, plus the
 stable domain ID and separate registrar expiration timestamp from the
