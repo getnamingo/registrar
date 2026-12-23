@@ -138,6 +138,7 @@ $config = array(
 
     // Cron / Automation Configuration
     'cron_alert_email' => 'admin@example.com',
+    'validation_admin_notifications' => false, // Email the admin about validation emails, reminders and clientHold changes.
     'cron_tools' => true,
     'cron_backup' => false,
 );
