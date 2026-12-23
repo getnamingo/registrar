@@ -96,6 +96,10 @@ function validationNotifyAdmin(object $log, string $domain, string $event): void
 {
     global $config;
 
+    if (($config['validation_admin_notifications'] ?? false) !== true) {
+        return;
+    }
+
     $to = $config['cron_alert_email'] ?? $config['email']['reply-to'] ?? '';
     if (filter_var($to, FILTER_VALIDATE_EMAIL)) {
         $message = "{$event} for {$domain}";
