@@ -99,7 +99,8 @@ class WHMCS implements WhoisInterface
                 $res .= "Internationalized Domain Name: " . mb_strtoupper($internationalizedName) . "\n";
             }
 
-            $res .= "Registry Domain ID: " . ($f['registry_domain_id'] ?? '')
+            $registryDomainId = $f['registry_domain_id'] ?? '';
+            $res .= "Registry Domain ID: " . ($privacy && $registryDomainId !== '' ? 'REDACTED' : $registryDomainId)
                 ."\nRegistrar WHOIS Server: ".$c['registrar_whois']
                 ."\nRegistrar URL: ".$c['registrar_url']
                 ."\nUpdated Date: ".$f['update']
@@ -122,16 +123,21 @@ class WHMCS implements WhoisInterface
             }
 
             if ($privacy) {
-                $res .= "\nRegistry Registrant ID: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Name: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Organization: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Street: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Street: REDACTED FOR PRIVACY"
-                    ."\nRegistrant City: REDACTED FOR PRIVACY"
-                    ."\nRegistrant State/Province: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Postal Code: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Country: REDACTED FOR PRIVACY"
-                    ."\nRegistrant Phone: REDACTED FOR PRIVACY"
+                $stmt5 = $pdo->prepare("SELECT identifier, sp, cc FROM namingo_contact WHERE id=:registrant");
+                $stmt5->bindParam(':registrant', $f['registrant'], PDO::PARAM_INT);
+                $stmt5->execute();
+                $registrant = $stmt5->fetch(PDO::FETCH_ASSOC);
+
+                $res .= "\nRegistry Registrant ID: " . (($registrant['identifier'] ?? '') !== '' ? 'REDACTED' : '')
+                    ."\nRegistrant Name: REDACTED"
+                    ."\nRegistrant Organization: REDACTED"
+                    ."\nRegistrant Street: REDACTED"
+                    ."\nRegistrant Street: REDACTED"
+                    ."\nRegistrant City: REDACTED"
+                    ."\nRegistrant State/Province: " . ($registrant['sp'] ?? '')
+                    ."\nRegistrant Postal Code: REDACTED"
+                    ."\nRegistrant Country: " . strtoupper($registrant['cc'] ?? '')
+                    ."\nRegistrant Phone: REDACTED"
                     ."\nRegistrant Email: " . whoisContactUrl($c, $domain);
             } else {
                 $query5 = "SELECT id, identifier, name, org, street1, street2, street3, city, sp, pc, cc, voice, fax, email FROM namingo_contact WHERE id=:registrant";
@@ -157,16 +163,16 @@ class WHMCS implements WhoisInterface
             }
 
             if ($privacy) {
-                $res .= "\nRegistry Admin ID: REDACTED FOR PRIVACY"
-                    ."\nAdmin Name: REDACTED FOR PRIVACY"
-                    ."\nAdmin Organization: REDACTED FOR PRIVACY"
-                    ."\nAdmin Street: REDACTED FOR PRIVACY"
-                    ."\nAdmin Street: REDACTED FOR PRIVACY"
-                    ."\nAdmin City: REDACTED FOR PRIVACY"
-                    ."\nAdmin State/Province: REDACTED FOR PRIVACY"
-                    ."\nAdmin Postal Code: REDACTED FOR PRIVACY"
-                    ."\nAdmin Country: REDACTED FOR PRIVACY"
-                    ."\nAdmin Phone: REDACTED FOR PRIVACY"
+                $res .= "\nRegistry Admin ID: REDACTED"
+                    ."\nAdmin Name: REDACTED"
+                    ."\nAdmin Organization: REDACTED"
+                    ."\nAdmin Street: REDACTED"
+                    ."\nAdmin Street: REDACTED"
+                    ."\nAdmin City: REDACTED"
+                    ."\nAdmin State/Province: REDACTED"
+                    ."\nAdmin Postal Code: REDACTED"
+                    ."\nAdmin Country: REDACTED"
+                    ."\nAdmin Phone: REDACTED"
                     ."\nAdmin Email: " . whoisContactUrl($c, $domain);
             } else {
                 $query6 = "SELECT id, identifier, name, org, street1, street2, street3, city, sp, pc, cc, voice, fax, email FROM namingo_contact WHERE id=:admin";
@@ -191,16 +197,16 @@ class WHMCS implements WhoisInterface
             }
 
             if ($privacy) {
-                $res .= "\nRegistry Billing ID: REDACTED FOR PRIVACY"
-                    ."\nBilling Name: REDACTED FOR PRIVACY"
-                    ."\nBilling Organization: REDACTED FOR PRIVACY"
-                    ."\nBilling Street: REDACTED FOR PRIVACY"
-                    ."\nBilling Street: REDACTED FOR PRIVACY"
-                    ."\nBilling City: REDACTED FOR PRIVACY"
-                    ."\nBilling State/Province: REDACTED FOR PRIVACY"
-                    ."\nBilling Postal Code: REDACTED FOR PRIVACY"
-                    ."\nBilling Country: REDACTED FOR PRIVACY"
-                    ."\nBilling Phone: REDACTED FOR PRIVACY"
+                $res .= "\nRegistry Billing ID: REDACTED"
+                    ."\nBilling Name: REDACTED"
+                    ."\nBilling Organization: REDACTED"
+                    ."\nBilling Street: REDACTED"
+                    ."\nBilling Street: REDACTED"
+                    ."\nBilling City: REDACTED"
+                    ."\nBilling State/Province: REDACTED"
+                    ."\nBilling Postal Code: REDACTED"
+                    ."\nBilling Country: REDACTED"
+                    ."\nBilling Phone: REDACTED"
                     ."\nBilling Email: " . whoisContactUrl($c, $domain);
             } else {
                 $query7 = "SELECT id, identifier, name, org, street1, street2, street3, city, sp, pc, cc, voice, fax, email FROM namingo_contact WHERE id=:billing";
@@ -225,16 +231,16 @@ class WHMCS implements WhoisInterface
             }
 
             if ($privacy) {
-                $res .= "\nRegistry Tech ID: REDACTED FOR PRIVACY"
-                    ."\nTech Name: REDACTED FOR PRIVACY"
-                    ."\nTech Organization: REDACTED FOR PRIVACY"
-                    ."\nTech Street: REDACTED FOR PRIVACY"
-                    ."\nTech Street: REDACTED FOR PRIVACY"
-                    ."\nTech City: REDACTED FOR PRIVACY"
-                    ."\nTech State/Province: REDACTED FOR PRIVACY"
-                    ."\nTech Postal Code: REDACTED FOR PRIVACY"
-                    ."\nTech Country: REDACTED FOR PRIVACY"
-                    ."\nTech Phone: REDACTED FOR PRIVACY"
+                $res .= "\nRegistry Tech ID: REDACTED"
+                    ."\nTech Name: REDACTED"
+                    ."\nTech Organization: REDACTED"
+                    ."\nTech Street: REDACTED"
+                    ."\nTech Street: REDACTED"
+                    ."\nTech City: REDACTED"
+                    ."\nTech State/Province: REDACTED"
+                    ."\nTech Postal Code: REDACTED"
+                    ."\nTech Country: REDACTED"
+                    ."\nTech Phone: REDACTED"
                     ."\nTech Email: " . whoisContactUrl($c, $domain);
             } else {
                 $query8 = "SELECT id, identifier, name, org, street1, street2, street3, city, sp, pc, cc, voice, fax, email FROM namingo_contact WHERE id=:tech";

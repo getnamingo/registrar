@@ -122,7 +122,7 @@ function rdapValue(?string $value, array $c): string
     }
 
     if (!empty($c['privacy'])) {
-        return 'REDACTED FOR PRIVACY';
+        return 'REDACTED';
     }
 
     return (string)($value ?? '');
