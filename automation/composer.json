@@ -3,7 +3,7 @@
         "peppeocchi/php-cron-scheduler": "^4.0",
         "phpmailer/phpmailer": "^7.1.1",
         "monolog/monolog": "^3.10.0",
-        "pinga/tembo": "^1.1.24",
+        "pinga/tembo": "^1.1.27",
         "terbora/openpgp": "^1.0",
         "phpseclib/phpseclib": "^3.0"
     },

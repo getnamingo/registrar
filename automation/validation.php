@@ -387,9 +387,7 @@ function validationRegistryStatuses(object $epp, string $domain): array
 {
     $result = $epp->domainInfo(['domainname' => validationDomainAscii($domain)]);
     if (!is_array($result) || !validationEppSucceeded($result)) {
-        $reason = is_array($result)
-            ? ($result['error'] ?? $result['msg'] ?? 'unknown response')
-            : 'invalid response';
+        $reason = epp_failure_summary($result);
         throw new RuntimeException("EPP domain info failed for {$domain}: {$reason}");
     }
     return array_values(array_map('strval', (array)($result['status'] ?? [])));
@@ -427,9 +425,7 @@ function validationSuspend(
                 'status' => $status,
             ]);
             if (!is_array($result) || !validationEppSucceeded($result)) {
-                $reason = is_array($result)
-                    ? ($result['error'] ?? $result['msg'] ?? 'unknown response')
-                    : 'invalid response';
+                $reason = epp_failure_summary($result);
                 throw new RuntimeException("EPP add {$status} failed for {$domain}: {$reason}");
             }
             if ($result['validation_changed'] ?? true) {
@@ -497,9 +493,7 @@ function validationRestore(
                     'status' => $status,
                 ]);
                 if (!is_array($result) || !validationEppSucceeded($result)) {
-                    $reason = is_array($result)
-                        ? ($result['error'] ?? $result['msg'] ?? 'unknown response')
-                        : 'invalid response';
+                    $reason = epp_failure_summary($result);
                     throw new RuntimeException("EPP remove {$status} failed for {$domain}: {$reason}");
                 }
                 if ($status === 'clientHold' && (int)$result['code'] === 1000

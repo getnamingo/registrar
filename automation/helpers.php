@@ -99,7 +99,7 @@ function whmcs_decrypt_setting(string $value, array $config): string
         throw new RuntimeException('WHMCS DecryptPassword API error: ' . ($result['message'] ?? 'check API credentials, permissions and IP restrictions.'));
     }
 
-    return $result['password'];
+    return htmlspecialchars_decode($result['password'], ENT_QUOTES | ENT_HTML5);
 }
 
 function whmcs_registrar_settings(PDO $pdo, array $config, string $registrar): array
@@ -188,7 +188,7 @@ function epp_client($config)
     $keyPath  = trim($config['config']['local_pk'] ?? '');
 
     if ($certPath === '' || $keyPath === '') {
-        echo 'Client certificate and private key are required.';
+        throw new RuntimeException('Client certificate and private key are required.');
     }
 
     if ($certPath[0] !== '/' && !preg_match('~^[A-Za-z]:[\\\\/]~', $certPath)) {
@@ -201,14 +201,14 @@ function epp_client($config)
     $certPath = realpath($certPath);
     $keyPath  = realpath($keyPath);
 
-    if ($certPath === false || $keyPath === false) {
-        echo 'EPP TLS certificate or key not found or not readable. '
-            . 'cert=' . ($certPath ?: 'false') . ' key=' . ($keyPath ?: 'false');
+    if (!$certPath || !$keyPath || !is_file($certPath) || !is_readable($certPath)
+        || !is_file($keyPath) || !is_readable($keyPath)) {
+        throw new RuntimeException('EPP TLS certificate or key not found or not readable.');
     }
 
     $info = [
         'host'    => $config['config']['host'] ?? '',
-        'port'    => (int)($config['config']['port'] ?? 700),
+        'port'    => filter_var($config['config']['port'] ?? 700, FILTER_VALIDATE_INT),
         'timeout' => 30,
         'tls'     => $tls_version ?? '1.2',
         'bind'    => false,
@@ -238,27 +238,68 @@ function epp_client($config)
         $epp->setLoginExtensions($info['loginExtensions']);
     }
 
-    if (empty($info['host']) || empty($info['port'])) {
-        echo 'EPP host/port not configured';
+    if (trim($info['host']) === '' || $info['port'] < 1 || $info['port'] > 65535) {
+        throw new RuntimeException('EPP host/port not configured or invalid.');
     }
 
     $epp->connect($info);
 
-    $login = $epp->login([
-        'clID'   => $config['config']['clid'] ?? '',
-        'pw'     => $config['config']['pw'] ?? '',
-        'prefix' => $config['config']['registrarprefix'] ?? 'epp',
-    ]);
+    try {
+        $login = $epp->login([
+            'clID'   => $config['config']['clid'] ?? '',
+            'pw'     => $config['config']['pw'] ?? '',
+            'prefix' => $config['config']['registrarprefix'] ?? 'epp',
+        ]);
+    } catch (Throwable $e) {
+        $login = ['error' => true];
+        if ($e instanceof \Pinga\Tembo\Exception\EppException) {
+            $login['code'] = $e->getCode();
+            $login['reason'] = $e->reason ?? null;
+        }
+    }
 
-    if (isset($login['error'])) {
-        echo 'Login Error: ' . $login['error'];
+    if (!is_array($login) || isset($login['error']) || !in_array($login['code'] ?? null, [1000, '1000'], true)) {
+        try { $epp->disconnect(); } catch (Throwable) {}
+        $code = is_array($login) ? (int)($login['code'] ?? 0) : 0;
+        throw new RuntimeException('EPP login failed: ' . epp_failure_summary($login), $code);
     }
 
     return $epp;
 }
 
+// Validation errors are logged and persisted. Never copy free-form registry text.
+function epp_failure_summary(mixed $result): string
+{
+    if (!is_array($result)) {
+        return 'invalid response';
+    }
+
+    $code = (int)($result['code'] ?? 0);
+    $summary = $code > 0 ? "code {$code}" : 'no EPP result code';
+    $reason = $result['reason'] ?? null;
+    if (!is_string($reason) || $reason === '') {
+        return $summary;
+    }
+
+    // Tembo 1.1.27 can join several fixed summaries. Custom drivers may return raw text.
+    $safe = [
+        'Credential exceeds the maximum permitted length.',
+        'Credential is shorter than the minimum permitted length.',
+        'Parameter exceeds the maximum permitted length.',
+        'Parameter is shorter than the minimum permitted length.',
+        'Invalid credential or authorization information.',
+        'Parameter does not match the required format.',
+        'Registry supplied additional validation details.',
+    ];
+    $details = array_intersect($safe, preg_split('/(?<=\.) /', $reason));
+    return $details ? $summary . ': ' . implode(' ', $details) : $summary;
+}
+
 function epp_client_logout($epp)
 {
+    if ($epp === null) {
+        return;
+    }
     try { $epp->logout(); } catch (\Throwable $e) {}
 }
 
