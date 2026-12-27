@@ -144,10 +144,10 @@ class WHMCS implements EscrowInterface {
         fclose($file);
     }
 
-    public function generateRDE(int $ianaID): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
     {
         // Open file for writing
-        $file = fopen($this->full, 'w');
+        $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
 
         // ICANN RDE 2024 CSV header
         $header = [
@@ -164,7 +164,9 @@ class WHMCS implements EscrowInterface {
             'rt-email',
             'bc-name'
         ];
-        fputcsv($file, $header);
+        if (fputcsv($file, $header, ',', '"', '\\') === false) {
+            throw new \RuntimeException('Cannot write the escrow header.');
+        }
 
         // Fetch domains
         $sql = "SELECT id, registrant, billing, name, DATE_FORMAT(exdate, '%Y-%m-%dT%H:%i:%sZ') AS exdate FROM namingo_domain";
@@ -270,9 +272,12 @@ class WHMCS implements EscrowInterface {
                 $billing['name']             ?? ''
             ];
 
-            fputcsv($file, $row);
+            if (fputcsv($file, $row, ',', '"', '\\') === false) {
+                throw new \RuntimeException('Cannot write a local escrow record.');
+            }
         }
 
+        $snapshot?->merge($file, $this->full);
         fclose($file);
         $this->splitCsvIfTooLarge($this->full, 1_000_000);
     }

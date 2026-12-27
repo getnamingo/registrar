@@ -637,6 +637,40 @@ The DENIC setup is covered in Section 1. The following options in the `escrow` a
 
 Enable `compressAndEncrypt` and `uploadFiles` for production submissions. Leave `multi` and `useFileSystemCache` disabled unless specifically required by the selected Go-client workflow.
 
+#### Include domains from a separate Namingo Reseller installation
+
+For a 2024 full deposit, add this block inside `escrow` in `automation/config.php`.
+Only `FOSS`, `WHMCS`, `LOOM` and `Custom` can use it. `ONE` always reads its
+database directly. Omitting the block or setting `enabled` to `false` keeps the existing workflow.
+
+```php
+'reseller' => [
+    'enabled' => true,
+    'url' => 'https://reseller.example.com/v1/escrow',
+    'token' => getenv('NAMINGO_RESELLER_ESCROW_TOKEN') ?: '',
+    'timeout' => 120,
+],
+```
+
+On Reseller, enable registrar mode and run `php bin/manage.php escrow:token`.
+Give the first value to the Registrar job as `NAMINGO_RESELLER_ESCROW_TOKEN`.
+Set the second value as `ESCROW_API_TOKEN_SHA256` on Reseller, set
+`ESCROW_API_IANA_ID` to the same positive ID as `ianaID`, and restart the API.
+Restrict the HTTPS endpoint to the Registrar host. The job needs PHP cURL.
+
+The job merges the snapshot into the standard full CSV before splitting and
+submission. For collected organization names, register the additional trailing
+`rt-org` column and set `'rdeRequireOrganization' => true` in `escrow`. Direct
+rows from the standard drivers have an empty organization column. The job
+stops if it would discard a Reseller organization. For `Custom`, keep the
+class name and implement the merge hook shown in `src/Escrow/Custom.php`.
+
+Matching records for the same domain appear once. Conflicts, failed requests,
+invalid snapshots, responses over 32 MiB or timestamps more than 15 minutes
+from the job clock stop submission. A valid zero count is accepted. Check
+the escrow log, correct the source or configuration and rerun the job with
+the integration enabled. Test with uploads disabled first.
+
 ### 6.5. Policy Settings
 
 The `errp` array configures expiration DNS interruption:

@@ -22,8 +22,7 @@ use LogicException;
 /**
  * Template class for creating a custom Escrow backend.
  * 
- * Rename this class (e.g., to WHMCS, FOSSBilling, etc.) and implement your own logic
- * inside the generateFull() and generateHDL() methods.
+ * Keep the Custom class name for the optional Reseller integration.
  */
 
 class Custom implements EscrowInterface {
@@ -48,12 +47,15 @@ class Custom implements EscrowInterface {
         throw new LogicException('generateHDL() is not implemented. Please rename this class and implement your own backend logic.');
     }
     
-    public function generateRDE(int $ianaID): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
     {
-        // After generating and closing the CSV file, call the splitter like this:
+        // Write the standard full CSV to $file, then merge before splitting.
+        // $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
+        // ... write the header and local rows ...
+        // $snapshot?->merge($file, $this->full);
         // fclose($file);
         // $this->splitCsvIfTooLarge($this->full, 1_000_000);
-        throw new LogicException('generateRDE() is not implemented. Please rename this class and implement your own backend logic.');
+        throw new LogicException('Implement generateRDE() for your custom escrow backend.');
     }
 
     private function splitCsvIfTooLarge(string $path, int $maxLines = 1_000_000, int $maxBytes = 1_000_000_000): void
