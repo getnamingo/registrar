@@ -773,8 +773,8 @@ to use its own database. No escrow integration is required.
    `namingo_reseller_rdds` before enabling sync. Give the lookup services SELECT access and
    automation SELECT, INSERT and DELETE access to the cache and mapping tables,
    plus SELECT and INSERT on the reseller directory.
-3. Configure Reseller in registrar mode and run `php bin/manage.php rdds:token`
-   there. Install the digest and matching IANA ID on Reseller. Give the
+3. In either Reseller platform mode, run `php bin/manage.php rdds:token`.
+   Install the digest and matching IANA ID on Reseller. Give the
    original token to the Registrar cron process as `NAMINGO_RESELLER_RDDS_TOKEN`.
    Keep this credential separate from escrow and out of the public services.
 4. Add the following block alongside `escrow` in `automation/config.php`.
@@ -807,6 +807,12 @@ sync groups identical names under a reserved `namingo-rdds:` identifier.
 It creates no billing services. Direct domains take precedence. Existing
 manual mappings are preserved and do not authorize a public name. Domains
 without an approved mapping still have public registration data.
+
+When the feed supplies `registrantCountry` or `registrantState`, WHOIS and
+RDAP display the registrant's country code and state or province independently
+of reseller name approval. A missing or null field clears its previous value
+on the next successful sync. Older feeds still work. These fields use the
+existing JSON cache and require no schema change.
 
 Only a complete, validated snapshot replaces the cache. An empty snapshot
 clears imported domains. A failed refresh keeps the previous data, which

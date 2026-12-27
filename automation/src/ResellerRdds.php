@@ -122,6 +122,9 @@ final class ResellerRdds
         if ($record['reseller'] !== null && $record['identifier'] !== self::identifier($record['reseller'])) {
             $record['reseller'] = null;
         }
+        $data = json_decode($record['public_rdds'], true);
+        $record['registrant_country'] = $data['registrantCountry'] ?? null;
+        $record['registrant_state'] = $data['registrantState'] ?? null;
         return $record;
     }
 }
