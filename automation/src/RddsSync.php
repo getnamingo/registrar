@@ -40,6 +40,12 @@ final class RddsSync
             }
             $seen[$domain] = true;
             self::validate($row);
+            // Keep the wire format's public_rdds allowlist separate from the local cache.
+            foreach (['registrantCountry', 'registrantState'] as $field) {
+                if (isset($row->$field)) {
+                    $row->public_rdds->$field = $row->$field;
+                }
+            }
         }
         unset($seen);
 
@@ -126,6 +132,13 @@ final class RddsSync
             || array_diff(array_keys((array)$data), ['handle', 'creationDate', 'expirationDate', 'updatedDate',
                 'transferDate', 'nameservers', 'status', 'secureDNS'])) {
             throw new RuntimeException('Invalid public RDDS record.');
+        }
+        $country = $row->registrantCountry ?? null;
+        $state = $row->registrantState ?? null;
+        if (($country !== null && (!is_string($country) || !preg_match('/^[A-Z]{2}$/D', $country)))
+            || ($state !== null && (!is_string($state) || trim($state) === '' || mb_strlen($state) > 128
+                || preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $state)))) {
+            throw new RuntimeException('Invalid RDDS registrant location.');
         }
         foreach ([$row->registrarExpirationDate, $data->creationDate ?? null, $data->expirationDate ?? null,
             $data->updatedDate ?? null, $data->transferDate ?? null] as $date) {

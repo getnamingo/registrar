@@ -119,13 +119,24 @@ final class ONE implements RdapInterface
     public function mapContactToVCard(array $contact, string $role, array $config, string $domain): array
     {
         $entity = ['objectClassName' => 'entity', 'roles' => [$role]];
-        if ($role === 'registrant' && !empty($config['contact_uri'])) {
-            $entity['vcardArray'] = ['vcard', [
-                ['version', new \stdClass(), 'text', '4.0'],
-                ['fn', new \stdClass(), 'text', ''],
-                rdapEmailOrContactUriProp('', ['minimum_data' => true] + $config, $domain),
-            ]];
+        $country = $this->cached['registrant_country'] ?? null;
+        $state = $this->cached['registrant_state'] ?? null;
+        if ($role !== 'registrant' || ($country === null && $state === null && empty($config['contact_uri']))) {
+            return $entity;
         }
+
+        $properties = [
+            ['version', new \stdClass(), 'text', '4.0'],
+            ['fn', new \stdClass(), 'text', ''],
+        ];
+        if ($country !== null || $state !== null) {
+            $properties[] = ['adr', $country === null ? new \stdClass() : ['cc' => $country], 'text',
+                ['', '', '', '', $state ?? '', '', '']];
+        }
+        if (!empty($config['contact_uri'])) {
+            $properties[] = rdapEmailOrContactUriProp('', ['minimum_data' => true] + $config, $domain);
+        }
+        $entity['vcardArray'] = ['vcard', $properties];
         return $entity;
     }
 

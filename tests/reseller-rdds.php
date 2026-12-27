@@ -8,6 +8,9 @@ declare(strict_types=1);
 use Registrar\{RddsSync, ResellerRdds};
 
 require_once __DIR__ . '/../automation/vendor/autoload.php';
+require_once __DIR__ . '/../rdap/helpers.php';
+require_once __DIR__ . '/../rdap/src/RDAP/RdapInterface.php';
+require_once __DIR__ . '/../rdap/src/RDAP/ONE.php';
 
 if (!getenv('TEST_MYSQL_DSN')) {
     exit("Set TEST_MYSQL_DSN to run the RDDS integration tests.\n");
@@ -72,8 +75,22 @@ try {
         check($lookup('bücher.com') === null, 'Missing configuration exposed a domain.');
         file_put_contents($path, $settings);
 
+        $location = ['registrantCountry' => 'CA', 'registrantState' => 'Québec'];
+        $sync([$location + $row]);
+        $record = $lookup('bücher.com');
+        check($record['registrant_country'] === 'CA' && $record['registrant_state'] === 'Québec',
+            'WHOIS registrant location missing.');
+        $adapter = new \Registrar\RDAP\ONE($record);
+        $card = $adapter->mapContactToVCard([], 'registrant', $config, $row['domain']);
+        check($card['vcardArray'][1][2] === ['adr', ['cc' => 'CA'], 'text', ['', '', '', '', 'Québec', '', '']],
+            'RDAP must include only the public address fields, even without a contact URL.');
+        $card = $adapter->mapContactToVCard([], 'registrant', $config + ['contact_uri' => 'https://example.test'], $row['domain']);
+        check(array_column($card['vcardArray'][1], 0) === ['version', 'fn', 'adr', 'contact-uri'],
+            'Registrant contact URL missing.');
+
         foreach ([[[$row, $row], []], [[$row], ['count' => 0]], [[$row], ['iana' => 22]],
-            [[$row], ['generated_at' => '2000-01-01T00:00:00Z']], [[['reseller' => "bad\nname"] + $row], []]] as [$data, $bad]) {
+            [[$row], ['generated_at' => '2000-01-01T00:00:00Z']], [[['reseller' => "bad\nname"] + $row], []],
+            [[['registrantCountry' => 'CAN'] + $row], []], [[['registrantState' => "bad\nstate"] + $row], []]] as [$data, $bad]) {
             try {
                 $sync($data, $bad);
                 throw new LogicException('Invalid snapshot accepted.');
@@ -93,7 +110,11 @@ try {
         check(!$lookup('bücher.com'), 'Stale cache was served.');
         $sync([['reseller' => 'New Ltd'] + $row]);
         check($lookup('bücher.com')['reseller'] === 'New Ltd' && !$lookup('anonymous.com'), 'Change or removal missed.');
-        $sync([['reseller' => null] + $row]);
+        check($lookup('bücher.com')['registrant_country'] === null && $lookup('bücher.com')['registrant_state'] === null,
+            'Legacy snapshot retained an old location.');
+        $sync([['reseller' => null, 'registrantCountry' => 'BG', 'registrantState' => null] + $row]);
+        check($lookup('bücher.com')['registrant_country'] === 'BG' && $lookup('bücher.com')['registrant_state'] === null,
+            'Country without a state or approved reseller name was lost.');
         check($lookup('bücher.com')['reseller'] === null, 'Name approval was not revoked.');
         $pdo->exec("INSERT INTO service_domain VALUES ('xn--bcher-kva', '.com')");
         $pdo->exec("INSERT INTO namingo_domain VALUES ('xn--bcher-kva.com')");
