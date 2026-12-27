@@ -20,7 +20,9 @@ if (!extension_loaded('swoole')) {
 }
 
 require_once __DIR__ . '/vendor/autoload.php';
+require_once __DIR__ . '/../automation/src/ResellerRdds.php';
 
+use Registrar\ResellerRdds;
 use Swoole\Server;
 use Namingo\Rately\Rately;
 use Registrar\WHOIS\PlatformFactory;
@@ -100,7 +102,9 @@ $server->on('receive', function ($server, $fd, $reactorId, $data) use ($c, $pool
 
     // Handle the WHOIS query
     try {
-        $adapter->handleDomainQuery($queryData, $pdo, $server, $fd, $log, $c, $privacy);
+        $record = ResellerRdds::lookup($pdo, $c, $queryData);
+        $handler = $record === null ? $adapter : new \Registrar\WHOIS\ONE($record);
+        $handler->handleDomainQuery($queryData, $pdo, $server, $fd, $log, $c, $privacy);
     } catch (PDOException $e) {
         // Handle database exceptions
         $log->error('Database error: ' . $e->getMessage());

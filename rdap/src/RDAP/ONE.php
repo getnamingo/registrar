@@ -22,6 +22,8 @@ use Swoole\Database\PDOProxy;
 
 final class ONE implements RdapInterface
 {
+    public function __construct(private ?array $cached = null) {}
+
     public function isValidTLD(PDOProxy $pdo, string $tld): bool
     {
         // The full-name lookup checks the ownership inventory directly.
@@ -30,6 +32,9 @@ final class ONE implements RdapInterface
 
     public function getDomainByName(PDOProxy $pdo, string $domain): ?array
     {
+        if ($this->cached !== null) {
+            return self::details($this->cached);
+        }
         $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, f.automation_id, f.public_rdds,
                    DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_exdate
             FROM registries r STRAIGHT_JOIN object_ownership o
@@ -45,12 +50,16 @@ final class ONE implements RdapInterface
             return null;
         }
 
-        $row = $rows[0];
-        $expiry = $row['domain_expires_on'];
+        return self::details($rows[0]);
+    }
+
+    private static function details(array $row): array
+    {
+        $expiry = $row['domain_expires_on'] ?? null;
         $data = json_decode($row['public_rdds'] ?? '{}', true) ?: [];
 
         return [
-            'id' => (int)$row['automation_id'],
+            'id' => (int)($row['automation_id'] ?? 0),
             'name' => $row['object_name'],
             'handle' => $data['handle'] ?? $row['object_name'],
             'crdate' => $data['creationDate'] ?? null,
@@ -69,9 +78,13 @@ final class ONE implements RdapInterface
 
     public function getDomainStatuses(PDOProxy $pdo, int $domainId): array
     {
-        $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.status') FROM one_registration_feed WHERE automation_id = ?");
-        $stmt->execute([$domainId]);
-        $statuses = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+        if ($this->cached !== null) {
+            $statuses = json_decode($this->cached['public_rdds'], true)['status'];
+        } else {
+            $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.status') FROM one_registration_feed WHERE automation_id = ?");
+            $stmt->execute([$domainId]);
+            $statuses = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+        }
 
         return array_map(static fn (string $status) => match ($status) {
             'ok' => 'active',
@@ -87,9 +100,13 @@ final class ONE implements RdapInterface
 
     public function getDNSSEC(PDOProxy $pdo, int $domainId): array
     {
-        $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.secureDNS.dsData') FROM one_registration_feed WHERE automation_id = ?");
-        $stmt->execute([$domainId]);
-        $records = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+        if ($this->cached !== null) {
+            $records = json_decode($this->cached['public_rdds'], true)['secureDNS']['dsData'] ?? [];
+        } else {
+            $stmt = $pdo->prepare("SELECT JSON_EXTRACT(public_rdds, '$.secureDNS.dsData') FROM one_registration_feed WHERE automation_id = ?");
+            $stmt->execute([$domainId]);
+            $records = json_decode($stmt->fetchColumn() ?: '[]', true) ?: [];
+        }
 
         return array_map(static fn (array $record) => [
             'key_tag' => $record['keyTag'],

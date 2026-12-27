@@ -20,7 +20,9 @@ if (!extension_loaded('swoole')) {
 }
 
 require_once __DIR__ . '/vendor/autoload.php';
+require_once __DIR__ . '/../automation/src/ResellerRdds.php';
 
+use Registrar\ResellerRdds;
 use Swoole\Http\Server;
 use Swoole\Http\Request;
 use Swoole\Http\Response;
@@ -166,8 +168,14 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
         return;
     }
     
+    $record = ResellerRdds::lookup($pdo, $c, $domain);
+    if ($record !== null) {
+        $adapter = new \Registrar\RDAP\ONE($record);
+        $domain = $record['object_name'];
+    }
+
     // Check domain length
-    if (strlen($domain) > 68) {
+    if ($record === null && strlen($domain) > 68) {
         $response->header('Content-Type', 'application/rdap+json');
         $response->status(400); // Bad Request
         $response->end(json_encode(['error' => 'Domain name is too long']));
@@ -188,7 +196,7 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
     }
 
     // Check for prohibited patterns in domain names
-    if (!preg_match('/^(?:(xn--[a-zA-Z0-9-]{1,63}|[a-zA-Z0-9-]{1,63})\.){1,3}(xn--[a-zA-Z0-9-]{2,63}|[a-zA-Z]{2,63})$/', $domain)) {
+    if ($record === null && !preg_match('/^(?:(xn--[a-zA-Z0-9-]{1,63}|[a-zA-Z0-9-]{1,63})\.){1,3}(xn--[a-zA-Z0-9-]{2,63}|[a-zA-Z]{2,63})$/', $domain)) {
         $response->header('Content-Type', 'application/rdap+json');
         $response->status(404); // Bad Request
         $response->end(json_encode(['error' => 'Domain name invalid format']));
@@ -393,7 +401,7 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
                 ],
                 array_map(
                     fn($role) => $adapter->mapContactToVCard($contacts[$role] ?? [], $role, $c, $domain),
-                    !empty($c['minimum_data'])
+                    $record !== null || !empty($c['minimum_data'])
                         ? ['registrant']
                         : ['registrant', 'administrative', 'billing', 'technical']
                 )
@@ -468,6 +476,20 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
                 ],
             ]
         ];
+
+        if ($record !== null) {
+            $rdapResponse['events'] = array_values(array_filter($events, static fn ($event) => $event['eventDate'] !== null));
+            if (isset($record['reseller'])) {
+                $rdapResponse['entities'][] = [
+                    'objectClassName' => 'entity',
+                    'roles' => ['reseller'],
+                    'vcardArray' => ['vcard', [
+                        ['version', new stdClass(), 'text', '4.0'],
+                        ['fn', new stdClass(), 'text', $record['reseller']],
+                    ]],
+                ];
+            }
+        }
 
         // Send the RDAP response
         $response->header('Content-Type', 'application/rdap+json');
