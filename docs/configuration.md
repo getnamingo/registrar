@@ -769,18 +769,29 @@ to use its own database. No escrow integration is required.
 1. Use the same backend, database and IANA ID in all three components.
    Automation reads `db`, `escrow.backend` and `escrow.ianaID`. WHOIS and RDAP
    use their own `backend`, database settings and `registrar_iana`.
-2. Verify that the billing module's reseller tables exist, then apply
-   [reseller-rdds.sql](reseller-rdds.sql) once to that database. It creates
-   only `namingo_reseller_rdds`. Give the lookup services SELECT access and
+2. Verify that the billing module provides its reseller tables and
+   `namingo_reseller_rdds` before enabling sync. Give the lookup services SELECT access and
    automation SELECT, INSERT and DELETE access to the cache and mapping tables,
    plus SELECT and INSERT on the reseller directory.
 3. Configure Reseller in registrar mode and run `php bin/manage.php rdds:token`
    there. Install the digest and matching IANA ID on Reseller. Give the
    original token to the Registrar cron process as `NAMINGO_RESELLER_RDDS_TOKEN`.
    Keep this credential separate from escrow and out of the public services.
-4. Copy `automation/reseller-rdds.json.dist` to `automation/reseller-rdds.json`.
-   Set `url` to the private HTTPS endpoint ending in `/v1/rdds` and `enabled`
-   to boolean `true`. All three processes must be able to read this file.
+4. Add the following block alongside `escrow` in `automation/config.php`.
+   Set the private HTTPS endpoint for your installation. WHOIS and RDAP
+   read the same switch from this file. Supply the token only to cron.
+
+   ```php
+   'rdds' => [
+       'reseller' => [
+           'enabled' => true,
+           'url' => 'https://reseller.example.com/v1/rdds',
+           'token' => getenv('NAMINGO_RESELLER_RDDS_TOKEN') ?: '',
+           'timeout' => 120,
+       ],
+   ],
+   ```
+
 5. After deploying the code, refresh the automation Composer autoloader and
    restart WHOIS and RDAP. Run `php automation/reseller_rdds.php` once with
    the cron environment. Check a direct domain and an imported domain in
@@ -800,8 +811,8 @@ without an approved mapping still have public registration data.
 Only a complete, validated snapshot replaces the cache. An empty snapshot
 clears imported domains. A failed refresh keeps the previous data, which
 expires from public lookups after one hour. The download limit is 32 MiB.
-Set `enabled` to `false` or remove the file to stop both scheduled imports
-and public lookups immediately, even when cached rows remain.
+Set `rdds.reseller.enabled` to `false` or omit the `rdds` block to stop
+both scheduled imports and public lookups, even when cached rows remain.
 
 ### 7.3. ONE backend
 

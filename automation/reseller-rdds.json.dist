@@ -1,5 +1,0 @@
-{
-    "enabled": false,
-    "url": "https://reseller.example.com/v1/rdds",
-    "timeout": 120
-}

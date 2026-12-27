@@ -24,15 +24,13 @@ use Registrar\ResellerRdds;
 require __DIR__ . '/vendor/autoload.php';
 require __DIR__ . '/config.php';
 
-$backend = $config['escrow']['backend'] ?? '';
-$settings = ResellerRdds::settings($backend);
-if ($settings === null) {
+if (!ResellerRdds::enabled($config)) {
     exit(0);
 }
 
 try {
-    $settings['token'] = getenv('NAMINGO_RESELLER_RDDS_TOKEN') ?: '';
-    $body = ResellerApi::fetch($settings);
+    $backend = $config['escrow']['backend'];
+    $body = ResellerApi::fetch($config['rdds']['reseller']);
     $db = $config['db'];
     $pdo = new PDO("mysql:host={$db['host']};dbname={$db['dbname']};charset=utf8mb4",
         $db['username'], $db['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);

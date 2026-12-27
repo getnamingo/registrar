@@ -96,6 +96,15 @@ $config = array(
         'sshPrivateKeyPassword' => 'sshPrivateKeyPassword',
         // 'sshHostPublicKeyPath' => 'examples/keys/denic.hostkey',
     ),
+    'rdds' => [
+        // Optional WHOIS and RDAP source for FOSSBilling and WHMCS only.
+        'reseller' => [
+            'enabled' => false,
+            'url' => 'https://reseller.example.com/v1/rdds',
+            'token' => getenv('NAMINGO_RESELLER_RDDS_TOKEN') ?: '',
+            'timeout' => 120, // seconds
+        ],
+    ],
     'host' => 'epp.example.com',
     'port' => 700,
     'username' => 'epp_username',

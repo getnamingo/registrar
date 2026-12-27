@@ -24,21 +24,27 @@ use PDO;
 /** Shared by the scheduler and both long-running lookup services. */
 final class ResellerRdds
 {
-    private const SETTINGS = __DIR__ . '/../reseller-rdds.json';
+    private const SETTINGS = __DIR__ . '/../config.php';
 
-    public static function settings(string $backend, string $path = self::SETTINGS): ?array
+    public static function enabled(array $config): bool
     {
-        if (!in_array(strtolower($backend), ['foss', 'fossbilling', 'whmcs'], true)) {
-            return null;
+        return ($config['rdds']['reseller']['enabled'] ?? false) === true
+            && in_array(strtolower($config['escrow']['backend'] ?? ''), ['foss', 'fossbilling', 'whmcs'], true);
+    }
+
+    // Keep automation settings local to this scope. The lookup services only need the switch.
+    private static function serving(string $backend, string $path): bool
+    {
+        if (!in_array($backend, ['foss', 'fossbilling', 'whmcs'], true) || !is_readable($path)) {
+            return false;
         }
-        // Read the same non-secret switch on each request, even with a populated cache.
-        if (!is_file($path)) {
-            return null;
+        try {
+            $config = [];
+            require $path;
+            return self::enabled($config) && self::tables($config['escrow']['backend']) === self::tables($backend);
+        } catch (\Throwable) {
+            return false;
         }
-        $settings = json_decode(@file_get_contents($path) ?: '', true);
-        $url = $settings['url'] ?? '';
-        return ($settings['enabled'] ?? false) === true && is_string($url)
-            && str_starts_with($url, 'https://') && filter_var($url, FILTER_VALIDATE_URL) ? $settings : null;
     }
 
     public static function identifier(string $name): string
@@ -70,7 +76,7 @@ final class ResellerRdds
     public static function lookup(PDO|\Swoole\Database\PDOProxy $pdo, array $config, string $domain, string $path = self::SETTINGS): ?array
     {
         $backend = strtolower($config['backend'] ?? 'foss');
-        if (self::settings($backend, $path) === null || strlen($domain) > 1024) {
+        if (!self::serving($backend, $path) || strlen($domain) > 1024) {
             return null;
         }
         $domain = strtolower(trim($domain));

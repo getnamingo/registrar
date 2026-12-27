@@ -63,7 +63,7 @@ $addJob = static function (string $name, string $command, string $schedule) use 
 
 $php = escapeshellarg(PHP_BINARY);
 
-if (ResellerRdds::settings($config['escrow']['backend'] ?? '') !== null) {
+if (ResellerRdds::enabled($config)) {
     $addJob('reseller-rdds', $php . ' /opt/registrar/automation/reseller_rdds.php', '*/5 * * * *');
 }
 
