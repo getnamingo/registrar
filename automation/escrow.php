@@ -18,6 +18,7 @@
 declare(strict_types=1);
 
 use Registrar\Escrow\EscrowInterface;
+use Registrar\Escrow\ResellerSnapshot;
 use Registrar\Escrow\Submission;
 
 date_default_timezone_set('UTC');
@@ -69,9 +70,20 @@ if ((int)$spec === 2007) {
         'ianaID' => $config['escrow']['ianaID'],
     ]);
     try {
-        $escrowGenerator->generateRDE($config['escrow']['ianaID']);
+        if (ResellerSnapshot::enabled($config['escrow'])) {
+            $snapshot = ResellerSnapshot::fetch($config['escrow']);
+            $escrowGenerator->generateRDE($config['escrow']['ianaID'], $snapshot);
+            $log->info('Reseller escrow snapshot merged.', $snapshot->summary());
+            unset($snapshot);
+        } else {
+            $escrowGenerator->generateRDE($config['escrow']['ianaID']);
+        }
     } catch (UnexpectedValueException) {
         $log->error('RDE CSV generation failed: invalid data or text conversion error. Deposit not submitted.');
+        exit(1);
+    } catch (Throwable $e) {
+        $log->error($e->getFile() === __DIR__ . '/src/Escrow/ResellerSnapshot.php' && get_class($e) === RuntimeException::class
+            ? $e->getMessage() : 'RDE generation failed. Deposit not submitted.');
         exit(1);
     }
     $log->info('RDE CSV generation finished.');

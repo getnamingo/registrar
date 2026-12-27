@@ -71,6 +71,13 @@ $config = array(
         // 'upload' => 'native', // Uncomment for native PHP submission; omitted uses the Go client.
         'ianaID' => 0000,
         'specification' => 2024,
+        // Optional second source for FOSS, WHMCS, LOOM and Custom only.
+        'reseller' => [
+            'enabled' => false,
+            'url' => 'https://reseller.example.com/v1/escrow',
+            'token' => getenv('NAMINGO_RESELLER_ESCROW_TOKEN') ?: '',
+            'timeout' => 120, // seconds
+        ],
         'depositBaseDir' => '/opt/registrar/escrow',
         'runDir' => '/opt/registrar/escrow/process',
         'compressAndEncrypt' => false,

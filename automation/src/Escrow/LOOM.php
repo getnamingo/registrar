@@ -120,10 +120,10 @@ class LOOM implements EscrowInterface {
         fclose($file);
     }
 
-    public function generateRDE(int $ianaID): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
     {
         // Open file
-        $file = fopen($this->full, 'w');
+        $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
 
         // ICANN RDE 2024 header
         $header = [
@@ -140,7 +140,9 @@ class LOOM implements EscrowInterface {
             'rt-email',
             'bc-name'
         ];
-        fputcsv($file, $header);
+        if (fputcsv($file, $header, ',', '"', '\\') === false) {
+            throw new \RuntimeException('Cannot write the escrow header.');
+        }
 
         // Fetch all domains with type 'domain'
         $stmt = $this->pdo->prepare("
@@ -182,9 +184,12 @@ class LOOM implements EscrowInterface {
                 $billing['name'] ?? ''
             ];
 
-            fputcsv($file, $line);
+            if (fputcsv($file, $line, ',', '"', '\\') === false) {
+                throw new \RuntimeException('Cannot write a local escrow record.');
+            }
         }
 
+        $snapshot?->merge($file, $this->full);
         fclose($file);
         $this->splitCsvIfTooLarge($this->full, 1_000_000);
     }
