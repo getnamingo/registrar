@@ -23,6 +23,8 @@ use Swoole\Server;
 
 final class ONE implements WhoisInterface
 {
+    public function __construct(private ?array $cached = null) {}
+
     public function handleDomainQuery(string $domain, PDOProxy $pdo, Server $server, int $fd, $log, $c, $privacy): void
     {
         $domain = $this->normalizeDomain($domain);
@@ -32,7 +34,7 @@ final class ONE implements WhoisInterface
         }
 
         try {
-            $record = $this->findDomain($pdo, $domain);
+            $record = $this->cached ?? $this->findDomain($pdo, $domain);
         } catch (\PDOException $e) {
             // Older ONE accounts only have access to the original public feed columns.
             if (($e->errorInfo[1] ?? null) !== 1143) {
@@ -58,7 +60,7 @@ final class ONE implements WhoisInterface
                     $lines[] = $label . ': ' . str_replace(["\r", "\n"], '', $data[$key]);
                 }
             }
-            $expiry = $data['expirationDate'] ?? $record['domain_expires_on'];
+            $expiry = $data['expirationDate'] ?? $record['domain_expires_on'] ?? null;
             if ($expiry !== null && $expiry !== '0000-00-00') {
                 $lines[] = 'Registry Expiry Date: ' . $expiry;
             }
@@ -69,6 +71,9 @@ final class ONE implements WhoisInterface
             $lines[] = 'Registrar IANA ID: ' . $c['registrar_iana'];
             $lines[] = 'Registrar Abuse Contact Email: ' . $c['abuse_email'];
             $lines[] = 'Registrar Abuse Contact Phone: ' . $c['abuse_phone'];
+            if (isset($record['reseller'])) {
+                $lines[] = 'Reseller: ' . str_replace(["\r", "\n"], '', $record['reseller']);
+            }
             foreach ($data['status'] ?? [] as $status) {
                 if (preg_match('/^[a-zA-Z]+$/D', $status)) {
                     $lines[] = 'Domain Status: ' . $status . ' https://icann.org/epp#' . $status;

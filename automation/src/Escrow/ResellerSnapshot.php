@@ -19,6 +19,7 @@ declare(strict_types=1);
 
 namespace Registrar\Escrow;
 
+use Registrar\ResellerApi;
 use RuntimeException;
 
 /** One authenticated v1 export, consumed before the driver's normal CSV split. */
@@ -37,51 +38,16 @@ final class ResellerSnapshot
 
     public static function fetch(array $config): self
     {
-        $url = $config['reseller']['url'] ?? '';
-        $token = $config['reseller']['token'] ?? '';
-        if (!self::enabled($config) || !filter_var($url, FILTER_VALIDATE_URL)
-            || parse_url($url, PHP_URL_SCHEME) !== 'https' || parse_url($url, PHP_URL_USER) !== null
-            || !preg_match('/^[a-f0-9]{64}$/D', $token) || !extension_loaded('curl')) {
-            throw new RuntimeException('Check Reseller escrow URL, token, backend and PHP cURL extension.');
+        if (!self::enabled($config)) {
+            throw new RuntimeException('Reseller escrow is disabled for this backend.');
         }
-
-        $body = '';
-        $curl = curl_init($url);
-        $configured = curl_setopt_array($curl, [
-            CURLOPT_HTTPHEADER => ['Accept: application/json', 'Authorization: Bearer ' . $token],
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_TIMEOUT => max(1, (int)($config['reseller']['timeout'] ?? 120)),
-            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$body): int {
-                // Bound the in-memory JSON response, including chunked transfers.
-                if (strlen($body) + strlen($chunk) > 32 * 1024 * 1024) {
-                    return 0;
-                }
-                $body .= $chunk;
-                return strlen($chunk);
-            },
-        ]);
-        if (!$configured || !curl_exec($curl) || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
-            throw new RuntimeException('Reseller escrow download failed. Deposit not submitted.');
-        }
-        return self::decode($body, $config);
+        return self::decode(ResellerApi::fetch($config['reseller']), $config);
     }
 
     public static function decode(string $body, array $config): self
     {
-        $export = json_decode($body, false, 8);
-        $meta = $export->meta ?? null;
         $iana = (int)$config['ianaID'];
-        $generated = strtotime($meta->generated_at ?? '') ?: 0;
-        if (($meta->version ?? null) !== 1 || $iana < 1 || ($meta->iana ?? null) !== $iana
-            || !is_array($export->data ?? null) || ($meta->count ?? null) !== count($export->data)
-            || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D', $meta->snapshot_id ?? '')
-            || gmdate('Y-m-d\TH:i:s\Z', $generated) !== $meta->generated_at
-            || abs(time() - $generated) > 900) {
-            throw new RuntimeException('Invalid, stale or mismatched Reseller escrow snapshot.');
-        }
-
+        [$records, $id] = ResellerApi::decode($body, $iana);
         $withOrg = [...Submission::HEADER, 'rt-org'];
         $requireOrg = $config['rdeRequireOrganization'] ?? false;
         $header = $config['rdeHeaders']['full'] ?? ($requireOrg ? $withOrg : Submission::HEADER);
@@ -89,7 +55,7 @@ final class ResellerSnapshot
             throw new RuntimeException('Use the standard full escrow header with optional trailing rt-org.');
         }
         $rows = [];
-        foreach ($export->data as $record) {
+        foreach ($records as $record) {
             $domain = strtolower($record->domain ?? '');
             if (($record->iana ?? null) !== $iana || !str_contains($domain, '.')
                 || !filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) || isset($rows[$domain])) {
@@ -112,7 +78,7 @@ final class ResellerSnapshot
             }
             $rows[$domain] = $row;
         }
-        return new self($rows, $meta->snapshot_id, $header, $iana);
+        return new self($rows, $id, $header, $iana);
     }
 
     /** @param resource $local Rewindable CSV written by the backend. */

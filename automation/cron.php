@@ -27,6 +27,7 @@ $cronJobConfig = [
 ];
 
 use GO\Scheduler;
+use Registrar\ResellerRdds;
 $scheduler = new Scheduler();
 
 $log = setupLogger('/var/log/namingo/cron.log', 'Cron');
@@ -61,6 +62,10 @@ $addJob = static function (string $name, string $command, string $schedule) use 
 };
 
 $php = escapeshellarg(PHP_BINARY);
+
+if (ResellerRdds::settings($config['escrow']['backend'] ?? '') !== null) {
+    $addJob('reseller-rdds', $php . ' /opt/registrar/automation/reseller_rdds.php', '*/5 * * * *');
+}
 
 // Compliance jobs are mandatory
 $addJob('escrow', $php . ' /opt/registrar/automation/escrow.php', '0 17 * * 5');

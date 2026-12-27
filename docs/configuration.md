@@ -760,6 +760,49 @@ systemctl status whois.service
 
 Test RDAP using a domain actually sponsored by the registrar. Validate public responses against the current ICANN gTLD RDAP Profile.
 
+#### Include domains from a separate Namingo Reseller installation
+
+FOSSBilling and WHMCS can import the private [RDDS snapshot](https://github.com/getnamingo/reseller/blob/main/docs/api.md#private-registrar-rdds-export)
+into their existing MySQL database. The feature is off by default. ONE continues
+to use its own database. No escrow integration is required.
+
+1. Use the same backend, database and IANA ID in all three components.
+   Automation reads `db`, `escrow.backend` and `escrow.ianaID`. WHOIS and RDAP
+   use their own `backend`, database settings and `registrar_iana`.
+2. Verify that the billing module's reseller tables exist, then apply
+   [reseller-rdds.sql](reseller-rdds.sql) once to that database. It creates
+   only `namingo_reseller_rdds`. Give the lookup services SELECT access and
+   automation SELECT, INSERT and DELETE access to the cache and mapping tables,
+   plus SELECT and INSERT on the reseller directory.
+3. Configure Reseller in registrar mode and run `php bin/manage.php rdds:token`
+   there. Install the digest and matching IANA ID on Reseller. Give the
+   original token to the Registrar cron process as `NAMINGO_RESELLER_RDDS_TOKEN`.
+   Keep this credential separate from escrow and out of the public services.
+4. Copy `automation/reseller-rdds.json.dist` to `automation/reseller-rdds.json`.
+   Set `url` to the private HTTPS endpoint ending in `/v1/rdds` and `enabled`
+   to boolean `true`. All three processes must be able to read this file.
+5. After deploying the code, refresh the automation Composer autoloader and
+   restart WHOIS and RDAP. Run `php automation/reseller_rdds.php` once with
+   the cron environment. Check a direct domain and an imported domain in
+   both services. The existing scheduler refreshes the snapshot every five minutes.
+
+| Backend | Reseller directory | Domain mappings |
+|---|---|---|
+| FOSSBilling | `domain_reseller` | `domain_reseller_domain` |
+| WHMCS | `namingo_resellers` | `namingo_reseller_domains` |
+
+The API supplies approved company names without account identifiers. The
+sync groups identical names under a reserved `namingo-rdds:` identifier.
+It creates no billing services. Direct domains take precedence. Existing
+manual mappings are preserved and do not authorize a public name. Domains
+without an approved mapping still have public registration data.
+
+Only a complete, validated snapshot replaces the cache. An empty snapshot
+clears imported domains. A failed refresh keeps the previous data, which
+expires from public lookups after one hour. The download limit is 32 MiB.
+Set `enabled` to `false` or remove the file to stop both scheduled imports
+and public lookups immediately, even when cached rows remain.
+
 ### 7.3. ONE backend
 
 For [Namingo ONE](https://github.com/getnamingo/reseller) running with
