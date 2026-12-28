@@ -43,16 +43,20 @@ try {
 }
 
 // Initialize the PDO connection pool
-$pool = new Swoole\Database\PDOPool(
-    (new Swoole\Database\PDOConfig())
-        ->withDriver($c['db_type'])
-        ->withHost($c['db_host'])
-        ->withPort($c['db_port'])
-        ->withDbName($c['db_database'])
-        ->withUsername($c['db_username'])
-        ->withPassword($c['db_password'])
-        ->withCharset('utf8mb4')
-);
+$pdoConfig = (new Swoole\Database\PDOConfig())
+    ->withDriver($c['db_type'])
+    ->withHost($c['db_host'])
+    ->withPort($c['db_port'])
+    ->withDbName($c['db_database'])
+    ->withUsername($c['db_username'])
+    ->withPassword($c['db_password'])
+    ->withCharset('utf8mb4');
+
+// Custom adapters may perform writes, which must not be replayed automatically.
+if ($backend !== 'custom' && method_exists($pdoConfig, 'withRetryOnLostConnection')) {
+    $pdoConfig->withRetryOnLostConnection(true);
+}
+$pool = new Swoole\Database\PDOPool($pdoConfig);
 
 // Create a Swoole HTTP server
 $http = new Server('127.0.0.1', 7500);
