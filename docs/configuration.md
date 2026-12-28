@@ -824,8 +824,8 @@ both scheduled imports and public lookups, even when cached rows remain.
 
 ### 7.3. ONE backend
 
-For [Namingo ONE](https://github.com/getnamingo/reseller) running with
-`PLATFORM_MODE=registrar`, apply ONE's normal schema migration and enable
+For native [Namingo ONE](https://github.com/getnamingo/reseller) lookups in either
+platform mode, apply ONE's normal schema migration and enable
 its existing hourly renewal worker. It automatically maintains the
 registration feed for configured gTLDs. No tables or views need to be
 created in Registrar.
@@ -845,10 +845,37 @@ GRANT SELECT (registrant_state, registrant_country)
     ON namingo_api.one_registration_feed TO 'one_rdds'@'127.0.0.1';
 ```
 
-For existing ONE installations, apply the last grant to the WHOIS account
-to publish registrant state/province and country. With the previous grants,
-WHOIS omits those fields and still honors the privacy setting for the domain ID.
-RDAP does not require the last grant.
+Apply the last grant to both WHOIS and RDAP accounts to publish registrant
+state/province and country. Older accounts without that grant still serve
+domains and omit the location.
+
+To publish approved reseller names, give both services the same
+`RDDS_API_RESELLER_NAMES` JSON mapping used by Namingo Reseller. For example,
+put just this line in `/etc/namingo/one-rdds.env`:
+
+```dotenv
+RDDS_API_RESELLER_NAMES='{"859c5048-0822-4593-b710-e109770c127b":"Example Ltd"}'
+```
+
+Use the reseller account UUID and exact approved company name. Keep the
+Reseller application's private `.env` separate. Add this drop-in to both
+`whois.service` and `rdap.service` with `systemctl edit`:
+
+```ini
+[Service]
+EnvironmentFile=/etc/namingo/one-rdds.env
+```
+
+Grant the lookup account only these additional columns for name verification:
+
+```sql
+GRANT SELECT (id, role, billing_type, company)
+    ON namingo_api.resellers TO 'one_rdds'@'127.0.0.1';
+```
+
+Restart both services after changing the mapping. Unlisted accounts,
+individuals and companies whose names no longer match have no public
+reseller name. The mapping is optional and independent of the RDDS import.
 
 The drivers read the same public JSON as `one_rdds_domains`, plus the
 stable domain ID and separate registrar expiration timestamp from the

@@ -477,15 +477,15 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
             ]
         ];
 
-        if ($record !== null) {
+        if ($adapter instanceof \Registrar\RDAP\ONE) {
             $rdapResponse['events'] = array_values(array_filter($events, static fn ($event) => $event['eventDate'] !== null));
-            if (isset($record['reseller'])) {
+            if (isset($domainDetails['reseller'])) {
                 $rdapResponse['entities'][] = [
                     'objectClassName' => 'entity',
                     'roles' => ['reseller'],
                     'vcardArray' => ['vcard', [
                         ['version', new stdClass(), 'text', '4.0'],
-                        ['fn', new stdClass(), 'text', $record['reseller']],
+                        ['fn', new stdClass(), 'text', $domainDetails['reseller']],
                     ]],
                 ];
             }

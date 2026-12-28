@@ -17,7 +17,7 @@
 
 namespace Registrar\WHOIS;
 
-use PDO;
+use Registrar\ResellerRdds;
 use Swoole\Database\PDOProxy;
 use Swoole\Server;
 
@@ -33,15 +33,7 @@ final class ONE implements WhoisInterface
             return;
         }
 
-        try {
-            $record = $this->cached ?? $this->findDomain($pdo, $domain);
-        } catch (\PDOException $e) {
-            // Older ONE accounts only have access to the original public feed columns.
-            if (($e->errorInfo[1] ?? null) !== 1143) {
-                throw $e;
-            }
-            $record = $this->findDomain($pdo, $domain, false);
-        }
+        $record = $this->cached ?? ResellerRdds::one($pdo, $domain);
         if ($record === null) {
             $server->send($fd, "NOT FOUND\r\n");
         } else {
@@ -121,28 +113,5 @@ final class ONE implements WhoisInterface
         return strlen($domain) <= 253 && preg_match("/^(?:$label\.)+$label$/D", $domain) === 1
             ? $domain
             : null;
-    }
-
-    private function findDomain(PDOProxy $pdo, string $domain, bool $includeLocation = true): ?array
-    {
-        $location = $includeLocation ? 'f.registrant_state, f.registrant_country,' : '';
-        // Iterate registries so the full ownership primary key can be used for each lookup.
-        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, f.public_rdds, {$location}
-                   DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_exdate
-            FROM registries r STRAIGHT_JOIN object_ownership o
-                ON o.registry_id = r.id AND o.object_type = 'domain' AND o.object_name = ?
-            LEFT JOIN one_registration_feed f
-                ON f.registry_id = o.registry_id AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
-            WHERE o.active = 1 AND o.domain_state = 'active'
-            LIMIT 2");
-        $stmt->execute([$domain]);
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        // Multiple active ownership rows do not identify a single registration.
-        if (count($rows) !== 1) {
-            return null;
-        }
-
-        return $rows[0];
     }
 }
