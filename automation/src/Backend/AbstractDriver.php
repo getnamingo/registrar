@@ -455,7 +455,7 @@ abstract class AbstractDriver implements DriverInterface
     ): ?array {
         $table = $this->notificationTable();
         $stmt = $this->pdo->prepare("
-            SELECT id, domain_id, domain, metadata, sent_at, created_at
+            SELECT id, domain_id, domain, metadata, sent_at
             FROM {$table}
             WHERE type = 'errp_dns'
               AND domain_id = :domain_id
@@ -553,7 +553,7 @@ abstract class AbstractDriver implements DriverInterface
         $table = $this->notificationTable();
         $limit = max(1, min($limit, 1000));
         $stmt = $this->pdo->prepare("
-            SELECT id, domain_id, domain, metadata, sent_at, created_at
+            SELECT id, domain_id, domain, metadata, sent_at
             FROM {$table}
             WHERE type = 'errp_dns'
               AND id > :after_id

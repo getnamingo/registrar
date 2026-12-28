@@ -677,7 +677,7 @@ the integration enabled. Test with uploads disabled first.
 
 The `errp` array configures expiration DNS interruption:
 
-- `nameservers`: Dedicated interruption nameservers. Falls back to `ns1` and `ns2` if empty.
+- `nameservers`: Dedicated interruption nameservers. An empty list disables ONE interruption. Other backends fall back to `ns1` and `ns2`.
 - `tlds`: Optional explicit gTLD list. WHMCS and FOSSBilling can infer applicable TLDs from their registrar settings.
 
 The `restored_names_accuracy.tlds` setting is documented in Section 5.
@@ -920,8 +920,22 @@ Schedule the supported ONE jobs individually: registration data reminders
 (`transfer_notify.php`), URS notices (`urs.php` and `urs_keyring.php`),
 and contact validation (`validation.php`, after the setup below).
 ONE handles its own application lifecycle and expiration reminder emails.
-Do not schedule the separate ERRP notification job for ONE. DNS interruption
-remains a separate integration.
+Do not schedule the separate ERRP notification job for ONE.
+
+For DNS interruption, install the matching Reseller worker with `errp:epp`
+and `errp:job`. Run `errp_dns.php` every five minutes on the ONE host using
+the same local `one.manage_path` as validation. Grant the automation account
+`SELECT` on `one_validation_scope` and `registries.enabled` in addition to
+the feed and notification grants above. Keep the EPP worker and feed sync
+running. In reseller mode also set `RESELLER_REGISTRANT_SERVICES=true`.
+
+Deploy and test the [interruption service](#8-configure-errp-dns-interruption)
+before explicitly setting `errp.nameservers`. An empty list disables this job
+on ONE. Only active gTLDs in ONE's escrow scope qualify. `errp.tlds` can
+narrow that scope. The job uses the paid `registrar_expires_at` and saves
+the original delegation in `one_registrar_notifications` before any change.
+Keep the job enabled through restoration and reconcile unknown worker
+outcomes before retrying. Do not schedule a second copy for the same database.
 
 For URS, upgrade ONE with its support ticket metadata migration
 (`021_support_ticket_metadata`, Reseller PR #95), then configure the
