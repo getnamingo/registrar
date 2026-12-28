@@ -115,6 +115,27 @@ function getRdapRedactionMap(): array
     ];
 }
 
+// Public address components must not contain control characters.
+function rdapRegion(?string $value): ?string
+{
+    $region = trim($value ?? '');
+    return $region !== '' && preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $region) === 0
+        ? $region
+        : null;
+}
+
+function rdapCountryCode(?string $value): ?string
+{
+    $country = strtoupper(trim($value ?? ''));
+    return preg_match('/^[A-Z]{2}$/D', $country) === 1 ? $country : null;
+}
+
+function rdapAddressParameters(?string $value): array|\stdClass
+{
+    $country = rdapCountryCode($value);
+    return $country === null ? new \stdClass() : ['cc' => $country];
+}
+
 function rdapValue(?string $value, array $c): string
 {
     if (!empty($c['minimum_data'])) {
