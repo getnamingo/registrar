@@ -21,6 +21,7 @@ declare(strict_types=1);
 
 use Registrar\Backend\DriverFactory;
 use Registrar\Backend\DriverInterface;
+use Registrar\Backend\ONE;
 
 date_default_timezone_set('UTC');
 
@@ -372,6 +373,19 @@ function errpDnsEppParams(string $domain, array $nameservers): array
     return $params;
 }
 
+function errpDnsConfiguration(
+    DriverInterface $driver,
+    string $domainName,
+    int $domainId,
+    int $stateId = 0
+): array {
+    if ($driver instanceof ONE) {
+        // ONE already limits discovery to active gTLD registrations.
+        return ['config' => ['gtld' => true], 'one_client' => $driver->getErrpDnsEppClient($domainId, $stateId)];
+    }
+    return $driver->getEppConfiguration($domainName);
+}
+
 function errpDnsEppConfiguration(array $eppConfig): array
 {
     $profile = strtolower(trim((string)(
@@ -409,7 +423,7 @@ function errpDnsDomainInfo(string $domain, array $eppConfig): array
     $epp = null;
 
     try {
-        $epp = epp_client(errpDnsEppConfiguration($eppConfig));
+        $epp = $eppConfig['one_client'] ?? epp_client(errpDnsEppConfiguration($eppConfig));
         $response = $epp->domainInfo([
             'domainname' => errpDnsAscii($domain),
         ]);
@@ -433,7 +447,7 @@ function errpDnsChangeRegistry(
     $epp = null;
 
     try {
-        $epp = epp_client(errpDnsEppConfiguration($eppConfig));
+        $epp = $eppConfig['one_client'] ?? epp_client(errpDnsEppConfiguration($eppConfig));
         $response = $epp->domainUpdateNS(
             errpDnsEppParams($domain, $nameservers)
         );
@@ -466,7 +480,7 @@ function errpDnsChangeRegistryDs(
     $epp = null;
 
     try {
-        $epp = epp_client(errpDnsEppConfiguration($eppConfig));
+        $epp = $eppConfig['one_client'] ?? epp_client(errpDnsEppConfiguration($eppConfig));
 
         foreach ($records as $record) {
             $response = $epp->domainUpdateDNSSEC([
@@ -682,7 +696,7 @@ function errpDnsInterrupt(
             $metadata
         );
 
-        $eppConfig = $driver->getEppConfiguration($domainName);
+        $eppConfig = errpDnsConfiguration($driver, $domainName, (int)$domain['id'], $stateId);
         $dnssec =& $metadata['dnssec'];
         $originalDs = errpDnsDsRecords(
             $dnssec['original_ds_data'] ?? []
@@ -869,7 +883,7 @@ function errpDnsRestore(
             $metadata
         );
 
-        $eppConfig = $driver->getEppConfiguration($domainName);
+        $eppConfig = errpDnsConfiguration($driver, $domainName, (int)$domain['id'], $stateId);
         errpDnsChangeRegistry(
             $domainName,
             $registryNameservers,
@@ -1113,7 +1127,7 @@ function errpDnsDiscover(
                     continue;
                 }
 
-                $eppConfig = $driver->getEppConfiguration($domainName);
+                $eppConfig = errpDnsConfiguration($driver, $domainName, $domainId);
 
                 if (!errpDnsEligible($domainName, $eppConfig, $config)) {
                     $tld = errpDnsTld($domainName);
@@ -1188,6 +1202,10 @@ function errpDnsDiscover(
                     'last_error' => null,
                 ];
 
+                if ($driver instanceof ONE) {
+                    $metadata['one_owner'] = $domain['reseller_id'];
+                }
+
                 if ($terminalStatus !== null) {
                     $metadata['state'] = 'not_applicable';
                     $metadata['closed_reason'] =
@@ -1258,6 +1276,16 @@ function errpDnsDiscover(
 }
 
 try {
+    if ($driver instanceof ONE) {
+        if (!is_array($config['errp']['nameservers'] ?? null) || $config['errp']['nameservers'] === []) {
+            $log->info('ONE ERRP DNS is disabled until errp.nameservers is configured.');
+            exit(0);
+        }
+        if ((int)$pdo->query("SELECT GET_LOCK(CONCAT('errp-dns:', MD5(DATABASE())), 0)")->fetchColumn() !== 1) {
+            $log->info('Another ONE ERRP DNS job is running.');
+            exit(0);
+        }
+    }
     $interruptionNameservers = errpDnsInterruptionNameservers($config);
 
     // Restorations are checked first to minimize post-renewal downtime.

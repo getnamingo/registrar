@@ -121,7 +121,7 @@ $config = array(
         // These nameservers must interrupt the RAE's existing DNS path. If
         // they serve a web page, it must conspicuously say that the domain is
         // expired and provide renewal instructions (ICANN ERRP 2.2.4).
-        // Falls back to the legacy ns1/ns2 values above when left empty.
+        // Empty disables ONE interruption. Other backends fall back to ns1/ns2.
         'nameservers' => array(),
 
         // Optional explicit ICANN gTLD allowlist, without leading dots.

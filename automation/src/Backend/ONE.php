@@ -423,43 +423,73 @@ final class ONE extends AbstractDriver
         if ($status !== null) {
             $args[] = $status;
         }
-        $queued = $this->validationManagement($args);
+        $result = $this->managementEpp($args, 'validation:job');
+        if ($action === 'info' ? !is_array($result['status'] ?? null) : !is_bool($result['validation_changed'] ?? null)) {
+            throw new RuntimeException('Invalid ONE validation result.');
+        }
+        return $result;
+    }
+
+    public function getErrpDnsEppClient(int $domainId, int $stateId): object
+    {
+        $run = fn (string $command, array $params): array => $this->managementEpp([
+            'errp:epp', (string)$domainId, (string)$stateId, self::uuid(), $command, json_encode($params, JSON_THROW_ON_ERROR),
+        ], 'errp:job');
+        return new class($run) {
+            public function __construct(private \Closure $run) {}
+            public function domainInfo(array $params): array
+            {
+                $info = ($this->run)('domain.info', $params);
+                foreach (['status', 'ns', 'dsData', 'keyData'] as $field) {
+                    if (!is_array($info[$field] ?? null)) {
+                        throw new RuntimeException('Incomplete ONE ERRP domain info.');
+                    }
+                }
+                return $info;
+            }
+            public function domainUpdateNS(array $params): array { return ($this->run)('domain.update_ns', $params); }
+            public function domainUpdateDNSSEC(array $params): array { return ($this->run)('domain.update_dnssec', $params); }
+            public function logout(): void {}
+        };
+    }
+
+    private function managementEpp(array $args, string $poll): array
+    {
+        $queued = $this->management($args);
         $job = (string)($queued['job_id'] ?? '');
         if (!preg_match('/^[0-9a-f-]{36}$/D', $job)) {
-            throw new RuntimeException('ONE did not return a validation job ID.');
+            throw new RuntimeException('ONE did not return an EPP job ID.');
         }
         $until = microtime(true) + 30;
         do {
-            $result = $this->validationManagement(['validation:job', $job]);
+            $result = $this->management([$poll, $job]);
             if (($result['status'] ?? '') === 'succeeded' && (int)($result['epp_code'] ?? 0) === 1000
-                && is_array($result['result'] ?? null) && (int)($result['result']['code'] ?? 0) === 1000
-                && ($action === 'info' ? is_array($result['result']['status'] ?? null)
-                    : is_bool($result['result']['validation_changed'] ?? null))) {
+                && is_array($result['result'] ?? null) && (int)($result['result']['code'] ?? 0) === 1000) {
                 return $result['result'];
             }
             if (($result['status'] ?? '') === 'succeeded') {
-                throw new RuntimeException("ONE validation job {$job} has no confirmed EPP response.");
+                throw new RuntimeException("ONE EPP job {$job} has no confirmed EPP response.");
             }
             if (in_array($result['status'] ?? '', ['unknown', 'rejected'], true)) {
-                throw new RuntimeException("ONE validation job {$job} is " . $result['status'] . '.');
+                throw new RuntimeException("ONE EPP job {$job} is " . $result['status'] . '.');
             }
             usleep(500000);
         } while (microtime(true) < $until);
-        throw new RuntimeException("ONE validation job {$job} is still queued or processing; retry on the next run.");
+        throw new RuntimeException("ONE EPP job {$job} is still queued or processing; retry on the next run.");
     }
 
-    private function validationManagement(array $args): array
+    private function management(array $args): array
     {
         $path = (string)($this->config['one']['manage_path'] ?? '/opt/namingo-reseller-api/bin/manage.php');
         // Trusted local command, no shell interpolation of user-provided values.
         $command = '/usr/bin/timeout 15s ' . implode(' ', array_map('escapeshellarg', [PHP_BINARY, $path, ...$args]));
         exec($command . ' 2>/dev/null', $output, $code);
         if ($code !== 0) {
-            throw new RuntimeException('ONE validation management command failed.');
+            throw new RuntimeException('ONE management command failed.');
         }
         $result = json_decode(implode("\n", $output), true, 32, JSON_THROW_ON_ERROR);
         if (!is_array($result)) {
-            throw new RuntimeException('Invalid ONE validation management response.');
+            throw new RuntimeException('Invalid ONE management response.');
         }
         return $result;
     }
@@ -585,12 +615,28 @@ final class ONE extends AbstractDriver
         throw $this->unsupported(__FUNCTION__);
     }
 
+    private const ERRP_DOMAINS = "
+        SELECT f.automation_id AS id, f.domain_name, f.reseller_id, 1 AS errp_active,
+               DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%d %H:%i:%s') AS expires_at
+        FROM one_registration_feed f
+        JOIN one_validation_scope v ON v.registry_id = f.registry_id AND v.domain_name = f.domain_name
+            AND v.reseller_id = f.reseller_id
+        JOIN registries g ON g.id = f.registry_id AND g.enabled = 1
+        WHERE v.enforce_validation = 1 AND v.active = 1 AND v.domain_state = 'active'
+            AND v.job_id IS NULL AND f.registrar_expires_at IS NOT NULL";
+
     public function getExpiredDomains(
         int $limit = 500,
         int $afterId = 0
     ): array
     {
-        throw $this->unsupported(__FUNCTION__);
+        $stmt = $this->pdo->prepare(self::ERRP_DOMAINS . "
+            AND f.registrar_expires_at <= UTC_TIMESTAMP(6) AND f.automation_id > ?
+            ORDER BY f.automation_id LIMIT ?");
+        $stmt->bindValue(1, $afterId, PDO::PARAM_INT);
+        $stmt->bindValue(2, $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function getExpiredDomainPurgeCandidates(
@@ -603,7 +649,9 @@ final class ONE extends AbstractDriver
 
     public function getErrpDnsDomain(int $domainId): ?array
     {
-        throw $this->unsupported(__FUNCTION__);
+        $stmt = $this->pdo->prepare(self::ERRP_DOMAINS . ' AND f.automation_id = ?');
+        $stmt->execute([$domainId]);
+        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
     public function updateErrpDomainNameservers(
@@ -611,7 +659,7 @@ final class ONE extends AbstractDriver
         array $nameservers
     ): void
     {
-        throw $this->unsupported(__FUNCTION__);
+        // ONE's worker invalidates public RDDS on NS/DS changes. Feed sync rebuilds it from the registry.
     }
 
     private function unsupported(string $method): RuntimeException
