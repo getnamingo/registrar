@@ -65,19 +65,19 @@ For migration assistance between **FOSSBilling, WHMCS, or a custom platform**, c
 ### Upgrade
 
 > [!IMPORTANT]
-> FOSSBilling/WHMCS cores and third-party integration modules are not upgraded automatically. Namingo One is upgraded by its own deployment script, including the panel, API and database migrations.
+> Billing platforms and EPP/DNS modules require manual upgrades. Namingo One is upgraded automatically.
 >
-> See the **[Upgrade Guide](docs/upgrade.md#upgrade-to-namingo-registrar-v129)** for billing and module upgrade instructions.
+> See the [Upgrade Guide](docs/upgrade.md#upgrade-to-namingo-registrar-v120v1213) for details.
 
 #### Current releases
 
-Upgrade to the latest release with:
+Upgrade Namingo Registrar or Namingo One to the latest release:
 
 ```bash
 bash <(wget -qO- https://namingo.org/registrar-upgrade.sh)
 ```
 
-Namingo One installations are detected automatically and upgraded from the shared project’s current `main`, preserving registrar mode and configuration. If both layouts exist, use `--one` or `--legacy`. See [Namingo One installation and upgrades](docs/install-one.md).
+Installation type is detected automatically. Use `--one` or `--legacy` if both layouts exist. See [Namingo One installation and upgrades](docs/install-one.md).
 
 #### Legacy releases
 
