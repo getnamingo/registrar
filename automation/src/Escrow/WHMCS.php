@@ -144,26 +144,14 @@ class WHMCS implements EscrowInterface {
         fclose($file);
     }
 
-    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null, bool $includeOrganization = false): void
     {
         // Open file for writing
         $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
 
-        // ICANN RDE 2024 CSV header
-        $header = [
-            'domain',
-            'expiration-date',
-            'iana',
-            'rt-name',
-            'rt-street',
-            'rt-city',
-            'rt-state',
-            'rt-zip',
-            'rt-country',
-            'rt-phone',
-            'rt-email',
-            'bc-name'
-        ];
+        // Keep the organization in the staging CSV until the merger checks the registered header.
+        $includeOrganization = $snapshot !== null || $includeOrganization;
+        $header = $includeOrganization ? Submission::HEADER_WITH_ORG : Submission::HEADER;
         if (fputcsv($file, $header, ',', '"', '\\') === false) {
             throw new \RuntimeException('Cannot write the escrow header.');
         }
@@ -192,11 +180,11 @@ class WHMCS implements EscrowInterface {
             if (!empty($contactIds)) {
                 $placeholders = implode(',', array_fill(0, count($contactIds), '?'));
                 $stmtContacts = $this->pdo->prepare("
-                    SELECT id, name, street1, city, sp, pc, cc, voice, email
+                    SELECT id, name, org, street1, city, sp, pc, cc, voice, email
                     FROM namingo_contact
                     WHERE id IN ($placeholders)
                 ");
-                $stmtContacts->execute($contactIds);
+                $stmtContacts->execute(array_values($contactIds));
 
                 while ($c = $stmtContacts->fetch(\PDO::FETCH_ASSOC)) {
                     $contacts[$c['id']] = $c;
@@ -212,6 +200,7 @@ class WHMCS implements EscrowInterface {
                                 THEN CONCAT(TRIM(tct.firstname), ' ', TRIM(tct.lastname))
                             ELSE CONCAT(TRIM(tc.firstname), ' ', TRIM(tc.lastname))
                         END AS name,
+                        CASE WHEN tct.id IS NOT NULL THEN tct.companyname ELSE tc.companyname END AS org,
                         CASE WHEN tct.id IS NOT NULL THEN tct.address1 ELSE tc.address1 END AS street1,
                         CASE WHEN tct.id IS NOT NULL THEN tct.city ELSE tc.city END AS city,
                         CASE WHEN tct.id IS NOT NULL THEN tct.state ELSE tc.state END AS sp,
@@ -272,7 +261,11 @@ class WHMCS implements EscrowInterface {
                 $billing['name']             ?? ''
             ];
 
-            if (fputcsv($file, $row, ',', '"', '\\') === false) {
+            if ($includeOrganization) {
+                $row[] = $registrant['org'] ?? '';
+            }
+
+            if (fputcsv($file, $row, ',', '"', $includeOrganization ? '' : '\\') === false) {
                 throw new \RuntimeException('Cannot write a local escrow record.');
             }
         }

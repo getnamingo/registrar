@@ -75,6 +75,10 @@ if ((int)$spec === 2007) {
             $escrowGenerator->generateRDE($config['escrow']['ianaID'], $snapshot);
             $log->info('Reseller escrow snapshot merged.', $snapshot->summary());
             unset($snapshot);
+        } elseif (in_array($config['escrow']['backend'], ['FOSS', 'WHMCS', 'LOOM'], true)
+            && (!empty($config['escrow']['rdeRequireOrganization'])
+                || ($config['escrow']['rdeHeaders']['full'] ?? null) === Submission::HEADER_WITH_ORG)) {
+            $escrowGenerator->generateRDE($config['escrow']['ianaID'], null, true);
         } else {
             $escrowGenerator->generateRDE($config['escrow']['ianaID']);
         }

@@ -6,7 +6,7 @@
 declare(strict_types=1);
 
 use Psr\Log\NullLogger;
-use Registrar\Escrow\{LOOM, ResellerSnapshot, Submission};
+use Registrar\Escrow\{FOSS, LOOM, ResellerSnapshot, Submission, WHMCS};
 
 require_once __DIR__ . '/../automation/vendor/autoload.php';
 
@@ -94,6 +94,59 @@ try {
     $driver->generateRDE(1234, $org);
     (new Submission($orgConfig, new NullLogger()))->validateSources(['full' => [$path]], gmdate('Y-m-d'));
     check(str_contains(file_get_contents($path), '"Example Ltd"'), 'Lost organization.');
+    // Local contact sources must not substitute a billing or account organization.
+    $pdo->sqliteCreateFunction('CONCAT', static fn(...$parts) => implode('', $parts));
+    $company = 'Café "A", Ltd';
+    $pdo->prepare('UPDATE services SET config = ?')->execute([json_encode(['contacts' => [
+        'registrant' => ['org' => $company] + $contact, 'billing' => $contact]])]);
+    $pdo->exec("CREATE TABLE client (id, aid, first_name, last_name, company, address_1, city, state, postcode, country, phone_cc, phone, email);
+        CREATE TABLE service_domain (id INTEGER, sld, tld, expires_at, contact_first_name, contact_last_name, contact_company,
+            contact_address1, contact_city, contact_state, contact_postcode, contact_country, contact_phone_cc, contact_phone, contact_email);
+        CREATE TABLE domain_meta (domain_id, registrant_contact_id, billing_contact_id);
+        INSERT INTO domain_meta VALUES (1, 'REG', 'BILL'), (2, 'missing', NULL);
+        INSERT INTO client VALUES (42, 'BILL', 'Bill', 'To', 'Billing Ltd', '', '', '', '', '', '', '', '');
+        INSERT INTO service_domain (id, sld, tld, expires_at) VALUES (1, 'direct', '.com', '2030-01-01T00:00:00Z');
+        INSERT INTO service_domain VALUES (2, 'fallback', '.com', '2030-01-01T00:00:00Z', 'Test', 'Holder', 'Fallback Ltd',
+            'Road', 'Sofia', '', '', 'BG', '359', '21234567', 'a@example.com')");
+    $pdo->prepare("INSERT INTO client VALUES (41, 'REG', 'Test', 'Holder', ?, 'Road', 'Sofia', '', '', 'BG', '359', '21234567', 'a@example.com')")
+        ->execute([$company]);
+    $pdo->exec("CREATE TABLE namingo_domain (id, registrant, billing, name, exdate);
+        CREATE TABLE namingo_contact (id INTEGER, name, org, street1, city, sp, pc, cc, voice, email);
+        CREATE TABLE tbldomains (id, domain, userid, orderid);
+        CREATE TABLE tblorders (id, contactid);
+        CREATE TABLE tblclients (id, firstname, lastname, companyname, address1, city, state, postcode, country, phonenumber, email);
+        CREATE TABLE tblcontacts AS SELECT *, 1 AS userid FROM tblclients;
+        INSERT INTO namingo_domain VALUES (1, 41, NULL, 'direct.com', '2030-01-01T00:00:00Z'),
+            (2, NULL, NULL, 'fallback.com', '2030-01-01T00:00:00Z');
+        INSERT INTO tbldomains VALUES (2, 'fallback.com', 1, 3);
+        INSERT INTO tblorders VALUES (3, 4);
+        INSERT INTO tblclients VALUES (1, 'Account', 'Owner', 'Account Ltd', 'Road', 'Sofia', 'Sofia', '1000', 'BG', '+359.21234567', 'a@example.com');
+        INSERT INTO tblcontacts VALUES (4, 'Test', 'Holder', 'Fallback Ltd', 'Road', 'Sofia', 'Sofia', '1000', 'BG', '+359.21234567', 'a@example.com', 1)");
+    $pdo->prepare("INSERT INTO namingo_contact VALUES (41, 'Test Holder', ?, 'Road', 'Sofia', 'Sofia', '1000', 'BG', '+359.21234567', 'a@example.com')")
+        ->execute([$company]);
+    foreach ([$driver, new FOSS($pdo, $path, ''), new WHMCS($pdo, $path, '')] as $source) {
+        $mixed = ResellerSnapshot::decode(json_encode(['meta' => $meta + ['count' => 1],
+            'data' => [['rt-org' => 'Remote Ltd'] + $row]], JSON_THROW_ON_ERROR), $orgConfig);
+        $source->generateRDE(1234, $mixed);
+        (new Submission($orgConfig, new NullLogger()))->validateSources(['full' => [$path]], gmdate('Y-m-d'));
+        $csv = array_map(static fn($line) => str_getcsv($line, ',', '"', ''), file($path, FILE_IGNORE_NEW_LINES));
+        $names = array_column($csv, count(Submission::HEADER), 0);
+        check($names['domain'] === 'rt-org' && $names['direct.com'] === $company
+            && $names[$row['domain']] === 'Remote Ltd', 'Organization lost or misquoted.');
+        if ($source !== $driver) {
+            check($names['fallback.com'] === 'Fallback Ltd', 'Wrong fallback organization.');
+        }
+        $before = file_get_contents($path);
+        rejects(fn() => $source->generateRDE(1234, $snapshot([])));
+        check(file_get_contents($path) === $before, 'Unregistered column replaced the last deposit.');
+        $source->generateRDE(1234, null, true);
+        check(str_contains(file_get_contents($path), 'rt-org'), 'Direct organization column missing.');
+        if ($source instanceof WHMCS) {
+            $pdo->exec('DELETE FROM tblcontacts');
+            $source->generateRDE(1234, null, true);
+            check(str_contains(file_get_contents($path), 'Account Ltd'), 'Missing WHMCS client fallback.');
+        }
+    }
     $pdo->exec('DELETE FROM services');
     $driver->generateRDE(1234, $snapshot([$row]));
     check($submission->validateSources(['full' => [$path]], gmdate('Y-m-d'))[0]['rows'] === 1, 'Remote-only failed.');

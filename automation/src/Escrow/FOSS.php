@@ -121,26 +121,14 @@ class FOSS implements EscrowInterface {
         fclose($file);
     }
 
-    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null, bool $includeOrganization = false): void
     {
         // Open file
         $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
 
-        // ICANN RDE 2024 header
-        $header = [
-            'domain',
-            'expiration-date',
-            'iana',
-            'rt-name',
-            'rt-street',
-            'rt-city',
-            'rt-state',
-            'rt-zip',
-            'rt-country',
-            'rt-phone',
-            'rt-email',
-            'bc-name'
-        ];
+        // Keep the organization in the staging CSV until the merger checks the registered header.
+        $includeOrganization = $snapshot !== null || $includeOrganization;
+        $header = $includeOrganization ? Submission::HEADER_WITH_ORG : Submission::HEADER;
         if (fputcsv($file, $header, ',', '"', '\\') === false) {
             throw new \RuntimeException('Cannot write the escrow header.');
         }
@@ -176,19 +164,19 @@ class FOSS implements EscrowInterface {
             if (!empty($contactIds)) {
                 $placeholders = implode(',', array_fill(0, count($contactIds), '?'));
                 $stmtContacts = $this->pdo->prepare("
-                    SELECT id,
+                    SELECT aid AS id, company AS org,
                            CONCAT(first_name, ' ', last_name) AS name,
                            address_1 AS street,
                            city as contact_city,
                            state as contact_state,
-                           contact_postcode AS zip,
+                           postcode AS zip,
                            country as contact_country,
-                           CONCAT('+', contact_phone_cc, '.', contact_phone) AS phone,
-                           contact_email AS email
+                           CONCAT('+', phone_cc, '.', phone) AS phone,
+                           email
                     FROM client
                     WHERE aid IN ($placeholders)
                 ");
-                $stmtContacts->execute($contactIds);
+                $stmtContacts->execute(array_values($contactIds));
 
                 while ($c = $stmtContacts->fetch(\PDO::FETCH_ASSOC)) {
                     $contacts[$c['id']] = $c;
@@ -203,6 +191,7 @@ class FOSS implements EscrowInterface {
                 $stmtFallback = $this->pdo->prepare("
                     SELECT
                         CONCAT(contact_first_name, ' ', contact_last_name) AS name,
+                        contact_company AS org,
                         contact_address1 AS street,
                         contact_city,
                         contact_state,
@@ -245,7 +234,11 @@ class FOSS implements EscrowInterface {
                 $billing['name']              ?? ''
             ];
 
-            if (fputcsv($file, $line, ',', '"', '\\') === false) {
+            if ($includeOrganization) {
+                $line[] = $registrant['org'] ?? '';
+            }
+
+            if (fputcsv($file, $line, ',', '"', $includeOrganization ? '' : '\\') === false) {
                 throw new \RuntimeException('Cannot write a local escrow record.');
             }
         }

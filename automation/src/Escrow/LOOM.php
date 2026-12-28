@@ -120,26 +120,14 @@ class LOOM implements EscrowInterface {
         fclose($file);
     }
 
-    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null): void
+    public function generateRDE(int $ianaID, ?ResellerSnapshot $snapshot = null, bool $includeOrganization = false): void
     {
         // Open file
         $file = $snapshot ? tmpfile() : fopen($this->full, 'w');
 
-        // ICANN RDE 2024 header
-        $header = [
-            'domain',
-            'expiration-date',
-            'iana',
-            'rt-name',
-            'rt-street',
-            'rt-city',
-            'rt-state',
-            'rt-zip',
-            'rt-country',
-            'rt-phone',
-            'rt-email',
-            'bc-name'
-        ];
+        // Keep the organization in the staging CSV until the merger checks the registered header.
+        $includeOrganization = $snapshot !== null || $includeOrganization;
+        $header = $includeOrganization ? Submission::HEADER_WITH_ORG : Submission::HEADER;
         if (fputcsv($file, $header, ',', '"', '\\') === false) {
             throw new \RuntimeException('Cannot write the escrow header.');
         }
@@ -184,7 +172,11 @@ class LOOM implements EscrowInterface {
                 $billing['name'] ?? ''
             ];
 
-            if (fputcsv($file, $line, ',', '"', '\\') === false) {
+            if ($includeOrganization) {
+                $line[] = $registrant['org'] ?? '';
+            }
+
+            if (fputcsv($file, $line, ',', '"', $includeOrganization ? '' : '\\') === false) {
                 throw new \RuntimeException('Cannot write a local escrow record.');
             }
         }
