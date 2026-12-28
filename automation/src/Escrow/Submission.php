@@ -50,6 +50,7 @@ final class Submission
     private const MAX_ENCRYPTED_FILE = self::MAX_FILE + 2 * 1024 * 1024;
     public const HEADER = ['domain', 'expiration-date', 'iana', 'rt-name', 'rt-street',
         'rt-city', 'rt-state', 'rt-zip', 'rt-country', 'rt-phone', 'rt-email', 'bc-name'];
+    public const HEADER_WITH_ORG = [...self::HEADER, 'rt-org'];
     public const HANDLE_HEADER = ['handle', 'name', 'address', 'state', 'zip', 'city',
         'country', 'email', 'phone', 'fax'];
 

@@ -48,10 +48,9 @@ final class ResellerSnapshot
     {
         $iana = (int)$config['ianaID'];
         [$records, $id] = ResellerApi::decode($body, $iana);
-        $withOrg = [...Submission::HEADER, 'rt-org'];
         $requireOrg = $config['rdeRequireOrganization'] ?? false;
-        $header = $config['rdeHeaders']['full'] ?? ($requireOrg ? $withOrg : Submission::HEADER);
-        if ($header !== $withOrg && ($header !== Submission::HEADER || $requireOrg)) {
+        $header = $config['rdeHeaders']['full'] ?? ($requireOrg ? Submission::HEADER_WITH_ORG : Submission::HEADER);
+        if ($header !== Submission::HEADER_WITH_ORG && ($header !== Submission::HEADER || $requireOrg)) {
             throw new RuntimeException('Use the standard full escrow header with optional trailing rt-org.');
         }
         $rows = [];
@@ -65,7 +64,7 @@ final class ResellerSnapshot
             if ($expiry !== gmdate('Y-m-d\TH:i:s\Z', strtotime($expiry) ?: 0)) {
                 throw new RuntimeException('Invalid Reseller escrow expiration date.');
             }
-            if ($header !== $withOrg && ($record->{'rt-org'} ?? '') !== '') {
+            if ($header !== Submission::HEADER_WITH_ORG && ($record->{'rt-org'} ?? '') !== '') {
                 throw new RuntimeException('Reseller data includes organizations. Configure the rt-org column.');
             }
             $row = [];
@@ -87,7 +86,8 @@ final class ResellerSnapshot
         if ($this->counts !== null) {
             throw new RuntimeException('Reseller snapshot has already been merged.');
         }
-        if (!fflush($local) || !rewind($local) || fgetcsv($local, null, ',', '"', '\\') !== Submission::HEADER) {
+        $localHeader = fflush($local) && rewind($local) ? fgetcsv($local, null, ',', '"', '') : false;
+        if ($localHeader !== Submission::HEADER && $localHeader !== Submission::HEADER_WITH_ORG) {
             throw new RuntimeException('Unexpected local escrow CSV header.');
         }
         $temp = tempnam(dirname($path), '.reseller-rde-');
@@ -104,15 +104,19 @@ final class ResellerSnapshot
             $write($this->header);
             $seen = [];
             $overlap = 0;
-            while (($row = fgetcsv($local, null, ',', '"', '\\')) !== false) {
+            $escape = $localHeader === Submission::HEADER ? '\\' : '';
+            while (($row = fgetcsv($local, null, ',', '"', $escape)) !== false) {
                 $domain = strtolower($row[0] ?? '');
-                if ($domain === '' || isset($seen[$domain]) || count($row) !== count(Submission::HEADER)
+                if ($domain === '' || isset($seen[$domain]) || count($row) !== count($localHeader)
                     || $row[2] !== (string)$this->iana) {
                     throw new RuntimeException('Invalid or duplicate local escrow record.');
                 }
                 $seen[$domain] = true;
-                if ($this->header !== Submission::HEADER) {
-                    $row[] = '';
+                $organization = $localHeader === Submission::HEADER_WITH_ORG ? array_pop($row) : '';
+                if ($this->header === Submission::HEADER_WITH_ORG) {
+                    $row[] = $organization;
+                } elseif ($organization !== '') {
+                    throw new RuntimeException('Direct data includes organizations. Configure the rt-org column.');
                 }
                 if (isset($this->rows[$domain])) {
                     if (array_slice($row, 1) !== array_slice($this->rows[$domain], 1)) {

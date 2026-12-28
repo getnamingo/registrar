@@ -652,7 +652,7 @@ database directly. Omitting the block or setting `enabled` to `false` keeps the 
 ],
 ```
 
-On Reseller, enable registrar mode and run `php bin/manage.php escrow:token`.
+In either Reseller platform mode, run `php bin/manage.php escrow:token`.
 Give the first value to the Registrar job as `NAMINGO_RESELLER_ESCROW_TOKEN`.
 Set the second value as `ESCROW_API_TOKEN_SHA256` on Reseller, set
 `ESCROW_API_IANA_ID` to the same positive ID as `ianaID`, and restart the API.
@@ -660,10 +660,12 @@ Restrict the HTTPS endpoint to the Registrar host. The job needs PHP cURL.
 
 The job merges the snapshot into the standard full CSV before splitting and
 submission. For collected organization names, register the additional trailing
-`rt-org` column and set `'rdeRequireOrganization' => true` in `escrow`. Direct
-rows from the standard drivers have an empty organization column. The job
-stops if it would discard a Reseller organization. For `Custom`, keep the
-class name and implement the merge hook shown in `src/Escrow/Custom.php`.
+`rt-org` column and set `'rdeRequireOrganization' => true` in `escrow`. If you
+set `rdeHeaders.full` explicitly, append `rt-org` after `bc-name` there too.
+FOSS, WHMCS and LOOM use the registrant's organization for direct domains
+with or without the Reseller integration. Consolidation stops if the registered
+header would discard an organization from either source. Custom drivers can
+supply the same trailing column to the merge hook in `src/Escrow/Custom.php`.
 
 Matching records for the same domain appear once. Conflicts, failed requests,
 invalid snapshots, responses over 32 MiB or timestamps more than 15 minutes
