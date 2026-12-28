@@ -108,7 +108,9 @@ final class ONE implements RdapInterface
         $entity = ['objectClassName' => 'entity', 'roles' => [$role]];
         $country = rdapCountryCode($contact['registrant_country'] ?? $this->cached['registrant_country'] ?? null);
         $state = rdapRegion($contact['registrant_state'] ?? $this->cached['registrant_state'] ?? null);
-        if ($role !== 'registrant' || ($country === null && $state === null && empty($config['contact_uri']))) {
+        $hasContactUri = !empty($config['contact_uri'])
+            || ($this->cached !== null && !empty($config['registrar_url']));
+        if ($role !== 'registrant' || ($country === null && $state === null && !$hasContactUri)) {
             return $entity;
         }
 
@@ -120,7 +122,7 @@ final class ONE implements RdapInterface
             $properties[] = ['adr', $country === null ? new \stdClass() : ['cc' => $country], 'text',
                 ['', '', '', '', $state ?? '', '', '']];
         }
-        if (!empty($config['contact_uri'])) {
+        if ($hasContactUri) {
             $properties[] = rdapEmailOrContactUriProp('', ['minimum_data' => true] + $config, $domain);
         }
         $entity['vcardArray'] = ['vcard', $properties];

@@ -32,14 +32,14 @@ class FOSS implements RdapInterface
 
     public function getDomainByName(PDOProxy $pdo, string $domain): ?array
     {
-        $parts = explode('.', $domain);
+        $parts = explode('.', $domain, 2);
 
         if (count($parts) < 2) {
             throw new \InvalidArgumentException("Invalid domain name: $domain");
         }
 
-        $sld = $parts[count($parts) - 2];
-        $tld = '.' . $parts[count($parts) - 1];
+        $sld = $parts[0];
+        $tld = '.' . $parts[1];
 
         $stmt = $pdo->prepare("SELECT *,
                 DATE_FORMAT(registered_at, '%Y-%m-%dT%H:%i:%sZ') AS crdate,

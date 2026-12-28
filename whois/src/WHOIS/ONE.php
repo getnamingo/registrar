@@ -83,7 +83,7 @@ final class ONE implements WhoisInterface
             if (!empty($record['registrant_country'])) {
                 $lines[] = 'Registrant Country: ' . strtoupper(str_replace(["\r", "\n"], '', $record['registrant_country']));
             }
-            if (!empty($c['contact_uri'])) {
+            if (!empty($c['contact_uri']) || ($this->cached !== null && !empty($c['registrar_whois']))) {
                 $lines[] = 'Registrant Email: ' . whoisContactUrl($c, $domain);
             }
 

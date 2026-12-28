@@ -1031,7 +1031,8 @@ function errpDnsRenewed(array $domain, array $metadata): bool
 
 function errpDnsProcessStates(
     DriverInterface $driver,
-    object $log
+    object $log,
+    bool $allowInterruption = true
 ): void {
     $afterId = 0;
     $batchSize = 500;
@@ -1064,7 +1065,8 @@ function errpDnsProcessStates(
                         $log
                     );
                 } elseif (
-                    !empty($domain['errp_active'])
+                    $allowInterruption
+                    && !empty($domain['errp_active'])
                     && errpDnsNeedsInterruption($metadata)
                 ) {
                     errpDnsInterrupt(
@@ -1277,12 +1279,14 @@ function errpDnsDiscover(
 
 try {
     if ($driver instanceof ONE) {
-        if (!is_array($config['errp']['nameservers'] ?? null) || $config['errp']['nameservers'] === []) {
-            $log->info('ONE ERRP DNS is disabled until errp.nameservers is configured.');
-            exit(0);
-        }
         if ((int)$pdo->query("SELECT GET_LOCK(CONCAT('errp-dns:', MD5(DATABASE())), 0)")->fetchColumn() !== 1) {
             $log->info('Another ONE ERRP DNS job is running.');
+            exit(0);
+        }
+        if (!is_array($config['errp']['nameservers'] ?? null) || $config['errp']['nameservers'] === []) {
+            // Disabling new interruptions must not strand previously interrupted domains.
+            errpDnsProcessStates($driver, $log, false);
+            $log->info('ONE ERRP DNS interruption is disabled; existing restorations checked.');
             exit(0);
         }
     }

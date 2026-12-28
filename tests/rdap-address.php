@@ -79,4 +79,21 @@ check(address($card) === ['adr', ['cc' => 'BG'], 'text', ['', '', '', '', '', ''
 check(address($one->mapContactToVCard([], 'technical', $config, 'example.test')) === null,
     'ONE: location must not be published for other roles.');
 
+// Cached records should use the existing billing contact route even without contact_uri.
+foreach (['foss' => '/contact?domain=example.test',
+    'whmcs' => '/index.php?m=namingo_registrar&page=contact&domain=example.test'] as $backend => $path) {
+    $billingConfig = ['backend' => $backend, 'registrar_url' => 'https://example.test'];
+    $expected = ['contact-uri', new stdClass(), 'uri', 'https://example.test' . $path];
+    foreach ([$one, new Registrar\RDAP\ONE([])] as $imported) {
+        $card = $imported->mapContactToVCard([], 'registrant', $billingConfig, 'example.test');
+        check(end($card['vcardArray'][1]) == $expected, "$backend: cached registrant contact URL missing.");
+    }
+    $card = (new Registrar\RDAP\ONE())->mapContactToVCard([], 'registrant', $billingConfig, 'example.test');
+    check(!isset($card['vcardArray']), 'Native ONE must not assume a billing contact URL.');
+    $card = $one->mapContactToVCard([], 'registrant',
+        $billingConfig + ['contact_uri' => 'https://contact.example.test'], 'example.test');
+    $expected[3] = 'https://contact.example.test' . $path;
+    check(end($card['vcardArray'][1]) == $expected, "$backend: explicit contact URL must take precedence.");
+}
+
 echo "PASS: ONE cached RDAP address\n";

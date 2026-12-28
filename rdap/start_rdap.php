@@ -162,14 +162,14 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         $log->error('Database error: ' . $e->getMessage());
         $response->status(500);
         $response->header('Content-Type', 'application/rdap+json');
-        $response->end(json_encode(['Database error:' => $e->getMessage()]));
+        $response->end(json_encode(['errorCode' => 500, 'title' => 'Internal Server Error']));
         return;
     } catch (Throwable $e) {
         // Catch any other exceptions or errors
         $log->error('Error: ' . $e->getMessage());
         $response->status(500);
         $response->header('Content-Type', 'application/rdap+json');
-        $response->end(json_encode(['General error:' => $e->getMessage()]));
+        $response->end(json_encode(['errorCode' => 500, 'title' => 'Internal Server Error']));
         return;
     } finally {
         // Return the connection to the pool
@@ -235,8 +235,10 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
     $partsCount = count($parts);
 
     if ($partsCount >= 2) {
-        // Get TLD: last 2 parts if 3+, last 1 part if 2
-        $tldParts = $partsCount >= 3 ? array_slice($parts, -2) : array_slice($parts, -1);
+        // FOSS stores the first label as SLD and the entire remaining suffix as TLD.
+        $tldParts = $adapter instanceof \Registrar\RDAP\FOSS
+            ? array_slice($parts, 1)
+            : ($partsCount >= 3 ? array_slice($parts, -2) : array_slice($parts, -1));
         $tld = '.' . implode('.', $tldParts);
             
         // Get the domain name (SLD) right before the TLD
@@ -532,7 +534,7 @@ function handleDomainQuery($request, $response, $pdo, $domainName, $c, $log, $ad
         $log->error('Error: ' . $e->getMessage());
         $response->status(500);
         $response->header('Content-Type', 'application/rdap+json');
-        $response->end(json_encode(['General error:' => $e->getMessage()]));
+        $response->end(json_encode(['errorCode' => 500, 'title' => 'Internal Server Error']));
         return;
     }
 }
