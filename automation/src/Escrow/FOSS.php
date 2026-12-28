@@ -128,8 +128,9 @@ class FOSS implements EscrowInterface {
 
         // Keep the organization in the staging CSV until the merger checks the registered header.
         $includeOrganization = $snapshot !== null || $includeOrganization;
+        $escape = $includeOrganization ? '' : '\\';
         $header = $includeOrganization ? Submission::HEADER_WITH_ORG : Submission::HEADER;
-        if (fputcsv($file, $header, ',', '"', '\\') === false) {
+        if (fputcsv($file, $header, ',', '"', $escape) === false) {
             throw new \RuntimeException('Cannot write the escrow header.');
         }
 
@@ -238,14 +239,14 @@ class FOSS implements EscrowInterface {
                 $line[] = $registrant['org'] ?? '';
             }
 
-            if (fputcsv($file, $line, ',', '"', $includeOrganization ? '' : '\\') === false) {
+            if (fputcsv($file, $line, ',', '"', $escape) === false) {
                 throw new \RuntimeException('Cannot write a local escrow record.');
             }
         }
 
         $snapshot?->merge($file, $this->full);
         fclose($file);
-        $this->splitCsvIfTooLarge($this->full, 1_000_000);
+        $this->splitCsvIfTooLarge($this->full, escape: $escape);
     }
 
     private function cleanText(string $text): string
@@ -275,7 +276,7 @@ class FOSS implements EscrowInterface {
             ?? throw new \UnexpectedValueException('Escrow contact text normalization failed.'));
     }
 
-    private function splitCsvIfTooLarge(string $path, int $maxLines = 1_000_000, int $maxBytes = 1_000_000_000): void
+    private function splitCsvIfTooLarge(string $path, int $maxLines = 1_000_000, int $maxBytes = 1_000_000_000, string $escape = '\\'): void
     {
         if (!file_exists($path)) {
             return;
@@ -294,7 +295,7 @@ class FOSS implements EscrowInterface {
 
         // Pre-check (count CSV records, excluding header)
         $totalLines = 0;
-        while (fgetcsv($handle, 0, ',', '"', '\\') !== false) {
+        while (fgetcsv($handle, 0, ',', '"', $escape) !== false) {
             $totalLines++;
         }
 
@@ -324,7 +325,7 @@ class FOSS implements EscrowInterface {
         $out = null;
 
         $offset = ftell($handle);
-        while (fgetcsv($handle, 0, ',', '"', '\\') !== false) {
+        while (fgetcsv($handle, 0, ',', '"', $escape) !== false) {
             // Use CSV record boundaries, but copy the original bytes without reserializing.
             $line = stream_get_contents($handle, ftell($handle) - $offset, $offset);
             $offset = ftell($handle);
