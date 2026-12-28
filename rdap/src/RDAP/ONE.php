@@ -106,8 +106,8 @@ final class ONE implements RdapInterface
     public function mapContactToVCard(array $contact, string $role, array $config, string $domain): array
     {
         $entity = ['objectClassName' => 'entity', 'roles' => [$role]];
-        $country = $contact['registrant_country'] ?? $this->cached['registrant_country'] ?? null;
-        $state = $contact['registrant_state'] ?? $this->cached['registrant_state'] ?? null;
+        $country = rdapCountryCode($contact['registrant_country'] ?? $this->cached['registrant_country'] ?? null);
+        $state = rdapRegion($contact['registrant_state'] ?? $this->cached['registrant_state'] ?? null);
         if ($role !== 'registrant' || ($country === null && $state === null && empty($config['contact_uri']))) {
             return $entity;
         }

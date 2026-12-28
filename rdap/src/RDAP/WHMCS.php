@@ -179,12 +179,12 @@ class WHMCS implements RdapInterface
                     ...rdapIfNotMinData($config, [
                         ["org", new \stdClass(), 'text', rdapValue($contact['org'] ?? '', $config)],
                     ]),
-                    ["adr", ["cc" => strtoupper($contact['cc'] ?? '')], 'text', [
+                    ["adr", rdapAddressParameters($contact['cc'] ?? null), 'text', [
                         "",
                         rdapValue($contact['street1'] ?? '', $config), // Extended address
                         rdapValue($contact['street2'] ?? '', $config), // Street address
                         rdapValue($contact['city'] ?? '', $config),    // Locality
-                        $contact['sp'] ?? '',      // Region
+                        rdapRegion($contact['sp'] ?? null) ?? '',      // Region
                         rdapValue($contact['pc'] ?? '', $config),      // Postal code
                         ""
                     ]],

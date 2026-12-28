@@ -156,12 +156,12 @@ class FOSS implements RdapInterface
                     ...rdapIfNotMinData($config, [
                         ["org", new \stdClass(), 'text', rdapValue($contact['contact_company'] ?? '', $config)],
                     ]),
-                    ["adr", ["cc" => strtoupper($contact['contact_country'] ?? '')], 'text', [
+                    ["adr", rdapAddressParameters($contact['contact_country'] ?? null), 'text', [
                         "",
                         rdapValue($contact['contact_address1'] ?? '', $config), // Extended address
                         rdapValue($contact['contact_address2'] ?? '', $config), // Street address
                         rdapValue($contact['contact_city'] ?? '', $config),     // Locality
-                        $contact['contact_state'] ?? '',    // Region
+                        rdapRegion($contact['contact_state'] ?? null) ?? '',    // Region
                         rdapValue($contact['contact_postcode'] ?? '', $config), // Postal code
                         ""
                     ]],

@@ -151,12 +151,12 @@ class LOOM implements RdapInterface
                     ...rdapIfNotMinData($config, [
                         ["org", new \stdClass(), 'text', rdapValue($contact['org'] ?? '', $config)],
                     ]),
-                    ["adr", ["cc" => strtoupper($contact['cc'] ?? '')], 'text', [
+                    ["adr", rdapAddressParameters($contact['cc'] ?? null), 'text', [
                         "",
                         rdapValue($contact['street1'] ?? '', $config),
                         rdapValue($contact['street2'] ?? '', $config),
                         rdapValue($contact['city'] ?? '', $config),
-                        $contact['sp'] ?? '',
+                        rdapRegion($contact['sp'] ?? null) ?? '',
                         rdapValue($contact['pc'] ?? '', $config),
                         ""
                     ]],
