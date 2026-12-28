@@ -101,6 +101,74 @@ final class ResellerRdds
         }
     }
 
+    /** Native ONE reads current ownership directly, independently of the optional import. */
+    public static function one(PDO|\Swoole\Database\PDOProxy $pdo, string $domain): ?array
+    {
+        try {
+            return self::oneRecord($pdo, $domain, 'f.registrant_state, f.registrant_country,');
+        } catch (\PDOException $e) {
+            // Older read-only accounts lack the two location column grants.
+            if (($e->errorInfo[1] ?? null) !== 1143) {
+                throw $e;
+            }
+            return self::oneRecord($pdo, $domain, '');
+        }
+    }
+
+    private static function oneRecord(object $pdo, string $domain, string $location): ?array
+    {
+        $stmt = $pdo->prepare("SELECT o.object_name, o.domain_expires_on, o.reseller_id, f.automation_id, f.public_rdds,
+                   {$location} DATE_FORMAT(f.registrar_expires_at, '%Y-%m-%dT%H:%i:%sZ') AS registrar_exdate
+            FROM registries r STRAIGHT_JOIN object_ownership o
+                ON o.registry_id = r.id AND o.object_type = 'domain' AND o.object_name = ?
+            LEFT JOIN one_registration_feed f
+                ON f.registry_id = o.registry_id AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
+            WHERE o.active = 1 AND o.domain_state = 'active'
+            LIMIT 2");
+        $stmt->execute([$domain]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) !== 1) {
+            return null;
+        }
+
+        $record = $rows[0];
+        $country = strtoupper(trim($record['registrant_country'] ?? ''));
+        $state = trim($record['registrant_state'] ?? '');
+        $record['registrant_country'] = preg_match('/^[A-Z]{2}$/D', $country) ? $country : null;
+        $record['registrant_state'] = $state !== '' && !preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $state) ? $state : null;
+        $record['reseller'] = self::approvedName($pdo, $record['reseller_id']);
+        unset($record['reseller_id']);
+        return $record;
+    }
+
+    private static function approvedName(object $pdo, string $id): ?string
+    {
+        static $approved;
+        if ($approved === null) {
+            $names = json_decode(getenv('RDDS_API_RESELLER_NAMES') ?: '{}', false, 4);
+            $approved = is_object($names) ? array_change_key_case((array)$names) : [];
+        }
+        $name = $approved[strtolower($id)] ?? null;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 255
+            || preg_match('/[\p{Cc}\p{Zl}\p{Zp}]/u', $name)
+            || !preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iD', $id)) {
+            return null;
+        }
+
+        // Match the exact approved spelling, even with a case-insensitive billing collation.
+        try {
+            $stmt = $pdo->prepare("SELECT 1 FROM resellers WHERE id = ? AND role = 1
+                AND billing_type = 'company' AND BINARY company = ?");
+            $stmt->execute([$id, $name]);
+            return $stmt->fetchColumn() ? $name : null;
+        } catch (\PDOException $e) {
+            if (!in_array($e->errorInfo[1] ?? null, [1142, 1143], true)) {
+                throw $e;
+            }
+            return null;
+        }
+    }
+
     private static function find(object $pdo, string $backend, int $iana, string $domain): ?array
     {
         [$resellers, $mappings, $localId] = self::tables($backend);

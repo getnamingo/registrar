@@ -124,6 +124,32 @@ try {
             && (int)$pdo->query("SELECT reseller_id FROM $links")->fetchColumn() === 42, 'Manual mapping changed.');
         echo "PASS: $backend reseller RDDS\n";
     }
+
+    $owner = '859c5048-0822-4593-b710-e109770c127b';
+    putenv('RDDS_API_RESELLER_NAMES=' . json_encode([$owner => 'Approved Ltd']));
+    $pdo->exec("CREATE TEMPORARY TABLE registries (id INT PRIMARY KEY);
+        CREATE TEMPORARY TABLE object_ownership (registry_id INT, object_type VARCHAR(16), object_name VARCHAR(253),
+            reseller_id CHAR(36), active INT, domain_state VARCHAR(16), domain_expires_on DATE);
+        CREATE TEMPORARY TABLE one_registration_feed (registry_id INT, domain_name VARCHAR(253), reseller_id CHAR(36),
+            automation_id INT, public_rdds JSON, registrar_expires_at DATETIME, registrant_country CHAR(2), registrant_state VARCHAR(128));
+        CREATE TEMPORARY TABLE resellers (id CHAR(36), role INT, billing_type VARCHAR(16), company VARCHAR(255));
+        INSERT INTO registries VALUES (1), (2);
+        INSERT INTO resellers VALUES ('$owner', 1, 'company', 'Approved Ltd');
+        INSERT INTO object_ownership VALUES (1, 'domain', 'native.com', '$owner', 1, 'active', NULL);
+        INSERT INTO one_registration_feed VALUES (1, 'native.com', '$owner', 42, '{}', NULL, 'ca', 'Québec')");
+    $native = static fn() => ResellerRdds::one($pdo, 'native.com');
+    $record = $native();
+    check($record['reseller'] === 'Approved Ltd' && !isset($record['reseller_id']), 'Native ONE reseller approval failed.');
+    $card = (new \Registrar\RDAP\ONE())->mapContactToVCard($record, 'registrant', [], 'native.com');
+    check($card['vcardArray'][1][2] === ['adr', ['cc' => 'CA'], 'text', ['', '', '', '', 'Québec', '', '']],
+        'Native ONE public location missing.');
+    $pdo->exec("UPDATE resellers SET company = 'Approved LTD'");
+    check($native()['reseller'] === null && $native()['registrant_country'] === 'CA', 'Company edit retained approval.');
+    $pdo->exec("UPDATE resellers SET company = 'Approved Ltd', billing_type = 'individual'");
+    check($native()['reseller'] === null, 'Individual exposed as a reseller.');
+    $pdo->exec("INSERT INTO object_ownership VALUES (2, 'domain', 'native.com', '$owner', 1, 'active', NULL)");
+    check($native() === null, 'Ambiguous ONE domain returned.');
+    echo "PASS: native ONE RDDS\n";
 } finally {
     if (is_file($path)) {
         unlink($path);
