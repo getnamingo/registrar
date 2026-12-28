@@ -13,6 +13,8 @@ return [
     'rately' => false,
     'limit' => 1000,
     'period' => 60,
+    'rately_table_size' => 65536,
+    'rately_cleanup_interval' => 60, // Seconds; 0 disables periodic cleanup.
     'registrar_whois' => 'whois.example.com',
     'registrar_url' => 'https://example.com',
     'registrar_name' => 'Example Registrar LLC',

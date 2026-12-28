@@ -17,6 +17,8 @@ return [
     'rately' => false,
     'limit' => 25,
     'period' => 60,
+    'rately_table_size' => 65536,
+    'rately_cleanup_interval' => 60, // Seconds; 0 disables periodic cleanup.
     'minimum_data' => false,
     'backend' => 'foss', // Available options: 'foss' (default), 'whmcs', 'loom', 'one', 'custom'
 ];

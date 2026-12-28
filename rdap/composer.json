@@ -1,7 +1,7 @@
 {
     "require": {
         "monolog/monolog": "^3.5",
-        "namingo/rately": "^0.1.0"
+        "namingo/rately": "^1.0.0"
     },
     "autoload": {
         "psr-4": {

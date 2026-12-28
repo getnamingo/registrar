@@ -74,7 +74,20 @@ $server->set([
     'package_eof' => "\r\n"
 ]);
 
-$rateLimiter = new Rately();
+$rateLimiter = !empty($c['rately']) ? new Rately((int) ($c['rately_table_size'] ?? 65536)) : null;
+$server->on('WorkerStart', static function ($server, int $workerId) use ($rateLimiter, $c, $log) {
+    $interval = (int) ($c['rately_cleanup_interval'] ?? 60);
+    if ($workerId !== 0 || $rateLimiter === null || $interval <= 0) {
+        return;
+    }
+    Swoole\Timer::tick($interval * 1000, static function () use ($rateLimiter, $log) {
+        try {
+            $rateLimiter->cleanup();
+        } catch (Throwable $e) {
+            $log->error('Rately cleanup failed: ' . $e->getMessage());
+        }
+    });
+});
 $log->info('server started.');
 
 // Register a callback to handle incoming connections
@@ -90,7 +103,16 @@ $server->on('receive', function ($server, $fd, $reactorId, $data) use ($c, $pool
     $clientInfo = $server->getClientInfo($fd);
     $remoteAddr = $clientInfo['remote_ip'];
 
-    if (($c['rately'] == true) && ($rateLimiter->isRateLimited('whois', $remoteAddr, $c['limit'], $c['period']))) {
+    try {
+        $rateLimited = $rateLimiter !== null && $rateLimiter->isRateLimited('whois', $remoteAddr, $c['limit'], $c['period']);
+    } catch (Throwable $e) {
+        $log->error('Rately failed: ' . $e->getMessage());
+        $server->send($fd, "Service temporarily unavailable. Please try again later");
+        $server->close($fd);
+        return;
+    }
+
+    if ($rateLimited) {
         $log->error('rate limit exceeded for ' . $remoteAddr);
         $server->send($fd, "rate limit exceeded. Please try again later");
         $server->close($fd);
