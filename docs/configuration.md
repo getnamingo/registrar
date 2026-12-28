@@ -930,8 +930,9 @@ the feed and notification grants above. Keep the EPP worker and feed sync
 running. In reseller mode also set `RESELLER_REGISTRANT_SERVICES=true`.
 
 Deploy and test the [interruption service](#8-configure-errp-dns-interruption)
-before explicitly setting `errp.nameservers`. An empty list disables this job
-on ONE. Only active gTLDs in ONE's escrow scope qualify. `errp.tlds` can
+before explicitly setting `errp.nameservers`. An empty list disables new
+interruptions on ONE but existing restorations are still processed. Only active
+gTLDs in ONE's escrow scope qualify. `errp.tlds` can
 narrow that scope. The job uses the paid `registrar_expires_at` and saves
 the original delegation in `one_registrar_notifications` before any change.
 Keep the job enabled through restoration and reconcile unknown worker
