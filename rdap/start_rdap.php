@@ -74,7 +74,20 @@ $http->set([
     'http_compression' => false
 ]);
 
-$rateLimiter = new Rately();
+$rateLimiter = !empty($c['rately']) ? new Rately((int) ($c['rately_table_size'] ?? 65536)) : null;
+$http->on('WorkerStart', static function ($server, int $workerId) use ($rateLimiter, $c, $log) {
+    $interval = (int) ($c['rately_cleanup_interval'] ?? 60);
+    if ($workerId !== 0 || $rateLimiter === null || $interval <= 0) {
+        return;
+    }
+    Swoole\Timer::tick($interval * 1000, static function () use ($rateLimiter, $log) {
+        try {
+            $rateLimiter->cleanup();
+        } catch (Throwable $e) {
+            $log->error('Rately cleanup failed: ' . $e->getMessage());
+        }
+    });
+});
 $log->info('server started.');
 
 // Handle incoming HTTP requests
@@ -90,7 +103,17 @@ $http->on('request', function ($request, $response) use ($c, $pool, $log, $adapt
         }
     }
 
-    if (($c['rately'] == true) && ($rateLimiter->isRateLimited('rdap', $remoteAddr, $c['limit'], $c['period']))) {
+    try {
+        $rateLimited = $rateLimiter !== null && $rateLimiter->isRateLimited('rdap', $remoteAddr, $c['limit'], $c['period']);
+    } catch (Throwable $e) {
+        $log->error('Rately failed: ' . $e->getMessage());
+        $response->header('Content-Type', 'application/rdap+json');
+        $response->status(503);
+        $response->end(json_encode(['errorCode' => 503, 'title' => 'Service temporarily unavailable']));
+        return;
+    }
+
+    if ($rateLimited) {
         $log->error('rate limit exceeded for ' . $remoteAddr);
         $response->header('Content-Type', 'application/rdap+json');
         $response->status(429);
