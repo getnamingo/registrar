@@ -728,6 +728,7 @@ function runValidation(): int
                     );
                 } elseif (
                     in_array(strtoupper($backend), ['FOSS', 'WHMCS', 'LOOM'], true)
+                    && empty($row['validation_email_only'])
                     && $triggeredAt < $migrationCutoff
                 ) {
                     // Rollout migration: contacts attached to registrations/transfers
