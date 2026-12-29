@@ -40,9 +40,20 @@ final class ONE extends AbstractDriver
             $anniversaries[] = '02-29';
         }
 
+        // Reuse the same opt-in scope as contact verification. Keep legacy ONE
+        // installations on their existing gTLD-only reminder scope.
+        $hasScope = $this->pdo->query("SELECT 1 FROM schema_migrations
+            WHERE version = '022_registrant_verification'")->fetchColumn() !== false;
+        $scope = $hasScope
+            ? "JOIN one_validation_scope vs ON vs.registry_id = o.registry_id AND vs.domain_name = o.object_name
+                AND vs.reseller_id = o.reseller_id"
+            : "JOIN registry_tlds t ON t.registry_id = o.registry_id
+                AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE";
+        $policy = $hasScope ? 'vs.enforce_validation AS escrow_scope' : '1 AS escrow_scope';
+
         $stmt = $this->pdo->query("
             SELECT o.object_name AS domain_name, f.automation_id AS domain_id,
-                   f.creation_date, f.registrar_expires_at AS expires_at,
+                   f.creation_date, f.registrar_expires_at AS expires_at, {$policy},
                    f.registrant_name, f.registrant_organization, f.registrant_street, f.registrant_city,
                    f.registrant_state, f.registrant_postal_code, f.registrant_country,
                    f.registrant_phone, f.registrant_email,
@@ -50,8 +61,7 @@ final class ONE extends AbstractDriver
                    JSON_UNQUOTE(JSON_EXTRACT(f.public_rdds, '$.nameservers')) AS nameservers,
                    JSON_UNQUOTE(JSON_EXTRACT(f.public_rdds, '$.secureDNS')) AS dnssec_elements
             FROM object_ownership o
-            JOIN registry_tlds t ON t.registry_id = o.registry_id
-                AND t.tld = SUBSTRING_INDEX(o.object_name, '.', -1) AND t.escrow_required = TRUE
+            {$scope}
             LEFT JOIN one_registration_feed f ON f.registry_id = o.registry_id
                 AND f.domain_name = o.object_name AND f.reseller_id = o.reseller_id
             WHERE o.object_type = 'domain' AND o.active = 1 AND o.domain_state = 'active'
@@ -65,7 +75,14 @@ final class ONE extends AbstractDriver
             if ($name === $previous || $row['domain_id'] === null || $row['creation_date'] === null) {
                 throw new RuntimeException("Missing or ambiguous ONE registration data for {$name}.");
             }
-            if (substr($row['creation_date'], 0, 4) < $year && $row['expires_at'] >= $currentDate
+            // Some ccTLDs have no recorded registrar expiration date. Active
+            // opted-in registrations can still receive an accuracy reminder.
+            // Preserve the existing expiration requirement for escrow-scoped domains.
+            $eligible = $row['expires_at'] === null
+                ? !(bool)$row['escrow_scope']
+                : $row['expires_at'] >= $currentDate;
+            unset($row['escrow_scope']);
+            if (substr($row['creation_date'], 0, 4) < $year && $eligible
                 && in_array(substr($row['creation_date'], 5, 5), $anniversaries, true)) {
                 $matches[] = $row;
             }
