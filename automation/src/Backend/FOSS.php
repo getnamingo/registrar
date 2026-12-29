@@ -329,10 +329,36 @@ final class FOSS extends AbstractDriver
                 $modules[] = (int)$candidate['id'];
             }
         }
-        if ($modules === []) {
+        // Optional exact ccTLD suffixes. The legacy gTLD selector remains
+        // unchanged when no suffixes are configured.
+        $configured = $this->config['validation_cctlds'] ?? [];
+        if (!is_array($configured)) {
+            throw new \InvalidArgumentException('validation_cctlds must be an array of ccTLD suffixes.');
+        }
+        $ccTlds = [];
+        foreach ($configured as $suffix) {
+            $suffix = is_string($suffix) ? strtolower(trim(trim($suffix), '.')) : '';
+            if (!preg_match('/^(?:[a-z0-9-]+\.)*[a-z]{2}$/D', $suffix)) {
+                throw new \InvalidArgumentException('validation_cctlds requires an exact ASCII ccTLD suffix.');
+            }
+            $ccTlds[] = $suffix;
+        }
+        $ccTlds = array_values(array_unique($ccTlds));
+        $scope = [];
+        if ($modules !== []) {
+            $placeholders = implode(',', array_fill(0, count($modules), '?'));
+            $scope[] = "(sd.tld_registrar_id IN ({$placeholders})
+                AND CHAR_LENGTH(TRIM(LEADING '.' FROM sd.tld)) > 2)";
+        }
+        if ($ccTlds !== []) {
+            $placeholders = implode(',', array_fill(0, count($ccTlds), '?'));
+            $scope[] = "LOWER(TRIM(LEADING '.' FROM sd.tld)) IN ({$placeholders})";
+        }
+        if ($scope === []) {
             return [];
         }
-        $placeholders = implode(',', array_fill(0, count($modules), '?'));
+        $scopeSql = '(' . implode(' OR ', $scope) . ')';
+        $scopeParams = array_merge($modules, $ccTlds);
 
         try {
             // In preview mode, do not even prepare a write statement. This
@@ -358,12 +384,11 @@ final class FOSS extends AbstractDriver
                     LEFT JOIN domain_contact_validation dcv ON dcv.client_id = c.id
                     WHERE sd.registered_at IS NOT NULL
                       AND sd.expires_at > NOW()
-                      AND sd.tld_registrar_id IN ({$placeholders})
-                      AND CHAR_LENGTH(TRIM(LEADING '.' FROM sd.tld)) > 2
+                      AND {$scopeSql}
                       AND dcv.id IS NULL
                 ");
                 if (!defined('NAMINGO_VALIDATION_AUDIT')) {
-                    $stmt->execute($modules);
+                    $stmt->execute($scopeParams);
                 }
             }
 
@@ -430,10 +455,9 @@ final class FOSS extends AbstractDriver
                 LEFT JOIN domain_meta dm ON dm.domain_id = sd.id
                 WHERE sd.registered_at IS NOT NULL
                   AND sd.expires_at > NOW()
-                  AND sd.tld_registrar_id IN ({$placeholders})
-                  AND CHAR_LENGTH(TRIM(LEADING '.' FROM sd.tld)) > 2
+                  AND {$scopeSql}
             ");
-            $stmt->execute($modules);
+            $stmt->execute($scopeParams);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
             $this->log->warning('FOSSBilling contact validation table unavailable, falling back to legacy validation query: ' . $e->getMessage());
@@ -491,15 +515,19 @@ final class FOSS extends AbstractDriver
                 LEFT JOIN domain_meta dm ON dm.domain_id = sd.id
                 WHERE sd.registered_at IS NOT NULL
                   AND sd.expires_at > NOW()
-                  AND sd.tld_registrar_id IN ({$placeholders})
-                  AND CHAR_LENGTH(TRIM(LEADING '.' FROM sd.tld)) > 2
+                  AND {$scopeSql}
             ");
-            $stmt->execute($modules);
+            $stmt->execute($scopeParams);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         }
 
         foreach ($rows as &$row) {
             $row['domain_name'] = $this->buildDomainName($row);
+            // An explicit ccTLD opt-in takes precedence over the historical
+            // gTLD heuristic (including multi-label suffixes such as co.uk).
+            $row['validation_email_only'] = in_array(
+                strtolower(ltrim((string)$row['tld'], '.')), $ccTlds, true
+            );
             $row['registrant_email'] = $row['contact_email'] ?: ($row['email'] ?? null);
             $row['validation'] = (int)($row['validation'] ?? $row['custom_2'] ?? 0);
             $row['verification_key'] = 'foss:' . ($row['validation_id'] ?? $row['client_id']);

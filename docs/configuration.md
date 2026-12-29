@@ -706,6 +706,30 @@ Keep `cron_tools` enabled for a production ICANN registrar. Escrow, EPP polling,
 
 Set `cron_backup` to `true` after completing Section 2.
 
+#### Optional ccTLD contact verification for FOSSBilling
+
+To opt in a ccTLD, add the following optional setting to `automation/config.php`:
+
+```php
+'validation_cctlds' => ['de', 'co.uk'],
+```
+
+The list matches exact ASCII suffixes stored by FOSSBilling (without leading dots).
+The existing account contact is the registered name holder; the same confirmation
+link, contact validation records and current contact-data hash are reused.
+Opted-in ccTLDs receive email-only validation (including reminders) even if their
+registrar module is not flagged as a gTLD. No automatic ICANN suspension is applied
+to opted-in suffixes. Review existing pending holds separately if a suffix was
+previously treated as a gTLD. Existing annual registration data reminders continue
+unchanged.
+
+The setting is optional, defaults to an empty list, and needs no database migration
+or billing-module update. Without it, the existing eligibility rules are unchanged.
+Enabling a suffix may initiate challenges for previously unverified registrations,
+including older ones; the ICANN rollout cutoff does not automatically validate newly
+opted-in ccTLDs. Existing matching verification records can be reused. Review each
+registry's requirements before enabling the feature.
+
 Check scheduler activity and errors:
 
 ```bash
