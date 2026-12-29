@@ -732,12 +732,18 @@ function runValidation(): int
         }
         $rows = $driver->getValidationRows(validationFormat($now));
         $domains = [];
+        $deferred = [];
         $previewContacts = [];
         foreach ($rows as $row) {
             $domainName = trim((string)($row['domain_name'] ?? ''));
             $domainId = (string)($row['domain_id'] ?? $row['id'] ?? '');
             if ($domainName === '' || $domainId === '') {
                 validationError($log, 'Skipping validation row with a missing domain id or name.', $hadErrors);
+                continue;
+            }
+            if (!empty($row['validation_deferred'])) {
+                $deferred[$domainId] = true;
+                $log->warning("Validation deferred for {$domainName}: registration data is unavailable or ambiguous.");
                 continue;
             }
             $row['domain_id'] = $domainId;
@@ -774,7 +780,7 @@ function runValidation(): int
         $legacyImport = validationIsInitialMigration($pdo, $backend);
         $states = validationCurrentStates($pdo, $backend);
         foreach ($states as $domainId => $state) {
-            if (!isset($domains[$domainId]) && $state['status'] !== 'inactive') {
+            if (!isset($domains[$domainId]) && !isset($deferred[$domainId]) && $state['status'] !== 'inactive') {
                 if ((int)$state['client_hold_added'] === 0
                     && (int)$state['client_transfer_prohibited_added'] === 0) {
                     validationUpdate($pdo, (int)$state['id'], [
@@ -1161,7 +1167,8 @@ function runValidation(): int
                                 : 'reminder_sent_at';
                             $sentAt = validationFormat($now);
                             foreach ($states as $groupDomainId => $groupState) {
-                                if (!in_array($groupState['status'], ['pending', 'suspended'], true)
+                                if (isset($deferred[$groupDomainId])
+                                    || !in_array($groupState['status'], ['pending', 'suspended'], true)
                                     || (string)$groupState['verification_key']
                                         !== (string)$state['verification_key']
                                     || !hash_equals(
