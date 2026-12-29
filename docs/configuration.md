@@ -708,7 +708,9 @@ Set `cron_backup` to `true` after completing Section 2.
 
 #### Optional ccTLD contact verification for FOSSBilling and WHMCS
 
-To opt in a ccTLD, add the following optional setting to `automation/config.php`:
+The 1.2.25 upgrade adds `validation_cctlds` as an empty list if not already
+configured, preserving existing values. To opt in a ccTLD, edit the optional
+setting in `automation/config.php`:
 
 ```php
 'validation_cctlds' => ['de', 'co.uk'],
