@@ -298,10 +298,37 @@ final class WHMCS extends AbstractDriver
                 $modules[] = (string)$module;
             }
         }
-        if ($modules === []) {
+        // Same opt-in as FOSSBilling; keep the original gTLD scope by default.
+        $configured = $this->config['validation_cctlds'] ?? [];
+        if (!is_array($configured)) {
+            throw new \InvalidArgumentException('validation_cctlds must be an array of ccTLD suffixes.');
+        }
+        $ccTlds = [];
+        foreach ($configured as $suffix) {
+            $suffix = is_string($suffix) ? strtolower(trim(trim($suffix), '.')) : '';
+            if (!preg_match('/^(?:[a-z0-9-]+\.)*[a-z]{2}$/D', $suffix)) {
+                throw new \InvalidArgumentException('validation_cctlds requires an exact ASCII ccTLD suffix.');
+            }
+            $ccTlds[] = $suffix;
+        }
+        $ccTlds = array_values(array_unique($ccTlds));
+        $scope = [];
+        if ($modules !== []) {
+            $placeholders = implode(',', array_fill(0, count($modules), '?'));
+            $scope[] = "(td.registrar IN ({$placeholders})
+                AND CHAR_LENGTH(SUBSTRING_INDEX(TRIM(TRAILING '.' FROM td.domain), '.', -1)) > 2)";
+        }
+        if ($ccTlds !== []) {
+            $placeholders = implode(',', array_fill(0, count($ccTlds), '?'));
+            // A registered domain has one label before its exact configured suffix.
+            $scope[] = "(LOCATE('.', TRIM(TRAILING '.' FROM td.domain)) > 0
+                AND LOWER(SUBSTRING(TRIM(TRAILING '.' FROM td.domain), LOCATE('.', td.domain) + 1)) IN ({$placeholders}))";
+        }
+        if ($scope === []) {
             return [];
         }
-        $placeholders = implode(',', array_fill(0, count($modules), '?'));
+        $scopeSql = '(' . implode(' OR ', $scope) . ')';
+        $scopeParams = array_merge($modules, $ccTlds);
 
         try {
             // Preview is read-only: avoid preparing the INSERT altogether.
@@ -340,12 +367,11 @@ final class WHMCS extends AbstractDriver
                       AND td.registrationdate <> '0000-00-00'
                       AND td.status = 'Active'
                       AND td.expirydate >= CURDATE()
-                      AND td.registrar IN ({$placeholders})
-                      AND CHAR_LENGTH(SUBSTRING_INDEX(TRIM(TRAILING '.' FROM td.domain), '.', -1)) > 2
+                      AND {$scopeSql}
                       AND ncv.id IS NULL
                 ");
                 if (!defined('NAMINGO_VALIDATION_AUDIT')) {
-                    $stmt->execute($modules);
+                    $stmt->execute($scopeParams);
                 }
             }
 
@@ -399,6 +425,7 @@ final class WHMCS extends AbstractDriver
                     COALESCE(NULLIF(rc.email, ''),
                         CASE WHEN {$validationEmailContact} > 0 THEN {$validationEmail} ELSE tc.email END
                     ) AS registrant_email,
+                    rc.email AS registry_registrant_email,
                     CASE WHEN LOWER(td.type) = 'transfer'
                         THEN COALESCE(nd.trdate, TIMESTAMP(td.registrationdate))
                         ELSE COALESCE(nd.crdate, TIMESTAMP(td.registrationdate))
@@ -478,10 +505,9 @@ final class WHMCS extends AbstractDriver
                   AND td.registrationdate <> '0000-00-00'
                   AND td.status = 'Active'
                   AND td.expirydate >= CURDATE()
-                  AND td.registrar IN ({$placeholders})
-                  AND CHAR_LENGTH(SUBSTRING_INDEX(TRIM(TRAILING '.' FROM td.domain), '.', -1)) > 2
+                  AND {$scopeSql}
             ");
-            $stmt->execute($modules);
+            $stmt->execute($scopeParams);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
             $this->log->warning('WHMCS contact validation table unavailable, falling back to legacy validation query: ' . $e->getMessage());
@@ -518,6 +544,7 @@ final class WHMCS extends AbstractDriver
                     c.voice AS registrant_voice,
                     c.fax AS registrant_fax,
                     c.email AS registrant_contact_email,
+                    c.email AS registry_registrant_email,
                     ac.identifier AS admin_identifier,
                     ac.name AS admin_name,
                     ac.org AS admin_org,
@@ -565,16 +592,29 @@ final class WHMCS extends AbstractDriver
                 INNER JOIN tbldomains td ON LOWER(td.domain) = LOWER(d.name)
                 WHERE td.status = 'Active'
                   AND td.expirydate >= CURDATE()
-                  AND td.registrar IN ({$placeholders})
-                  AND CHAR_LENGTH(SUBSTRING_INDEX(TRIM(TRAILING '.' FROM td.domain), '.', -1)) > 2
+                  AND {$scopeSql}
             ");
-            $stmt->execute($modules);
+            $stmt->execute($scopeParams);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         }
 
         foreach ($rows as &$row) {
             $row['domain_name'] = $row['name'];
             $row['registrant_email'] = $row['registrant_email'] ?? $row['email'];
+            $suffix = explode('.', strtolower(rtrim((string)$row['domain_name'], '.')), 2)[1] ?? '';
+            $row['validation_email_only'] = in_array($suffix, $ccTlds, true);
+            if ($row['validation_email_only']) {
+                // Tokens in modern WHMCS storage belong to the account/order
+                // contact; the legacy token belongs to the registry contact.
+                // Do not validate a billing address in place of the holder or
+                // attach a holder's confirmation to a different email identity.
+                $holderEmail = trim((string)($row['registry_registrant_email'] ?? ''));
+                $tokenEmail = trim((string)($row['email'] ?? ''));
+                $row['validation_deferred'] = !filter_var($holderEmail, FILTER_VALIDATE_EMAIL)
+                    || $holderEmail !== $tokenEmail;
+                $row['registrant_email'] = $holderEmail;
+                $row['registrant_contact_email'] = $holderEmail;
+            }
             $row['validation'] = (int)($row['validation'] ?? 0);
             $row['verification_key'] = 'whmcs:' . ($row['validation_id'] ?? $row['cid']);
             $row['registrant_data'] = $this->validationContact($row, 'registrant');
