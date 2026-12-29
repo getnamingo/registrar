@@ -1046,7 +1046,8 @@ function runValidation(): int
                                 : 'reminder_sent_at';
                             $sentAt = validationFormat($now);
                             foreach ($states as $groupDomainId => $groupState) {
-                                if (!in_array($groupState['status'], ['pending', 'suspended'], true)
+                                if (isset($deferred[$groupDomainId])
+                                    || !in_array($groupState['status'], ['pending', 'suspended'], true)
                                     || (string)$groupState['verification_key']
                                         !== (string)$state['verification_key']
                                     || !hash_equals(
