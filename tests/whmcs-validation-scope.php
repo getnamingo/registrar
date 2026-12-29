@@ -129,6 +129,20 @@ try {
     }
     $stmt->closeCursor();
 
+    try {
+        $check(['validation_cctlds' => ['com']], []);
+        throw new LogicException('A gTLD was accepted as an email-only ccTLD.');
+    } catch (InvalidArgumentException $expectedException) {
+        // Invalid opt-in fails closed.
+    }
+
+    $pdo->exec("DELETE FROM tblregistrars WHERE registrar = 'gtld'");
+    $ccOnly = $expected;
+    unset($ccOnly[1]);
+    $check($config, $ccOnly);
+    $check([], []);
+    $pdo->exec("INSERT INTO tblregistrars VALUES ('gtld','gtld')");
+
     // A real legacy registry contact is itself the token identity; missing
     // registry data cannot appear in the inner-join legacy query.
     $pdo->exec('DROP TABLE namingo_contact_validation');
