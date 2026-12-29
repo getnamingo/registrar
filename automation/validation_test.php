@@ -845,6 +845,7 @@ function runValidation(): int
                     );
                 } elseif (
                     in_array(strtoupper($backend), ['FOSS', 'WHMCS', 'LOOM'], true)
+                    && empty($row['validation_email_only'])
                     && $triggeredAt < $migrationCutoff
                 ) {
                     // Rollout migration: contacts attached to registrations/transfers
@@ -1130,9 +1131,10 @@ function runValidation(): int
 
             $template = validationEmailIsDue($state, $now);
             if ($template !== null && $token !== null) {
+                $emailOnlyReminder = $template === 'validation_reminder' && !empty($row['validation_email_only']);
                 $notificationKey = (string)$state['verification_key']
                     . ':' . (string)$state['registrant_data_hash']
-                    . ':' . $template;
+                    . ':' . $template . ($emailOnlyReminder ? ':email_only' : '');
                 if (!isset($attemptedNotifications[$notificationKey])) {
                     // The validation endpoint and token are contact-scoped.
                     // Send only once for all domains sharing this exact
@@ -1144,20 +1146,21 @@ function runValidation(): int
                         validationError($log, "Validation email is missing for {$row['domain_name']}.", $hadErrors);
                     } else {
                         try {
-                            render_email_template($template, [
+                            $mailTemplate = $emailOnlyReminder ? 'validation_email' : $template;
+                            render_email_template($mailTemplate, [
                                 'domain_name' => $row['domain_name'],
                                 'validation_url' => $driver->getValidationUrl($token),
                             ], $config);
                             // Rendering still validates templates, but never disclose the
                             // rendered subject: custom subjects may contain live token URLs.
                             validationPreview((string)$row['domain_name'], 'send email (assumed successful)', [
-                                'to' => $to, 'template' => $template,
+                                'to' => $to, 'template' => $mailTemplate,
                             ]);
                             $notificationField = $template === 'validation_email'
                                 ? 'email_sent_at'
                                 : 'reminder_sent_at';
                             $sentAt = validationFormat($now);
-                            foreach ($states as $groupState) {
+                            foreach ($states as $groupDomainId => $groupState) {
                                 if (!in_array($groupState['status'], ['pending', 'suspended'], true)
                                     || (string)$groupState['verification_key']
                                         !== (string)$state['verification_key']
@@ -1165,6 +1168,10 @@ function runValidation(): int
                                         (string)$groupState['registrant_data_hash'],
                                         (string)$state['registrant_data_hash']
                                     )) {
+                                    continue;
+                                }
+                                if ($template === 'validation_reminder'
+                                    && $emailOnlyReminder !== !empty($domains[$groupDomainId]['validation_email_only'])) {
                                     continue;
                                 }
                                 validationUpdate($pdo, (int)$groupState['id'], [
@@ -1186,7 +1193,7 @@ function runValidation(): int
             }
 
             $state = validationState($pdo, (int)$state['id']);
-            if (validationDate($state['deadline_at'], $now) <= $now) {
+            if (empty($row['validation_email_only']) && validationDate($state['deadline_at'], $now) <= $now) {
                 validationSuspend($pdo, $driver, $row, $state, $log, $hadErrors, $now);
             }
         }
@@ -1235,7 +1242,7 @@ function runValidation(): int
                 }
                 $row = $domains[$domainId];
                 $deadline = validationDate($state['deadline_at'], $now);
-                if ($deadline > $now && $deadline <= $until) {
+                if (empty($row['validation_email_only']) && $deadline > $now && $deadline <= $until) {
                     validationPreview($state['domain_name'], 'forecast suspension if still unverified', [
                         'due_at_utc' => validationFormat($deadline),
                         'ensure_statuses' => ['clientHold', 'clientTransferProhibited'],
@@ -1247,12 +1254,13 @@ function runValidation(): int
                 }
                 $due = validationDate($state['reminder_sent_at'] ?: $state['email_sent_at'], $now)
                     ->add(new DateInterval('P' . VALIDATION_REMINDER_DAYS . 'D'));
-                $key = $state['verification_key'] . ':' . $state['registrant_data_hash'];
+                $key = $state['verification_key'] . ':' . $state['registrant_data_hash']
+                    . (!empty($row['validation_email_only']) ? ':email_only' : '');
                 if ($due > $now && $due <= $until && !isset($forecastEmails[$key])) {
                     $forecastEmails[$key] = true;
                     validationPreview($state['domain_name'], 'forecast email if still unverified', [
                         'due_at_utc' => validationFormat($due), 'to' => $row['registrant_email'] ?? '',
-                        'template' => 'validation_reminder',
+                        'template' => empty($row['validation_email_only']) ? 'validation_reminder' : 'validation_email',
                     ]);
                     validationPreviewAdmin($state['domain_name'], 'Validation reminder sent', $due);
                 }
