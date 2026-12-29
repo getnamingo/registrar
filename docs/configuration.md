@@ -1028,7 +1028,15 @@ and grant `SELECT` on `namingo_api.one_validation_scope` to the same automation
 user. Enable each suffix with
 `php bin/manage.php tld:verify-contacts REGISTRY_UUID TLD enabled` on ONE.
 Registrar uses its existing email flow for those registrations.
-ccTLD reminders use the confirmation email without a suspension warning.
+ccTLD verification reminders use the confirmation email without a suspension warning.
+The existing annual registration data reminder job (`wdrp.php`) also covers these
+opted-in suffixes using the same scope; escrow eligibility is unchanged. Active
+opted-in ccTLD registrations without a recorded expiration date remain eligible
+for annual reminders. Keep the existing registrar data correction and agreement
+URLs configured, and review the reminder template for applicable registry terms.
+The annual job needs `SELECT (version)` on `namingo_api.schema_migrations` and,
+from migration 022 onward, `SELECT` on `namingo_api.one_validation_scope`.
+Without migration 022 it retains the legacy gTLD-only scope.
 The configured ccTLD verification scope does not authorize registry holds.
 Apply each registry's verification and data-handling rules when enabling a suffix.
 
