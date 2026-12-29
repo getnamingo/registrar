@@ -79,6 +79,9 @@ $check = static function (array $config, array $expected) use ($pdo, $log): arra
     return array_column($rows, 'verification_key', 'id');
 };
 $check([], [1 => false, 3 => false]);
+if ((int)$pdo->query('SELECT COUNT(*) FROM domain_contact_validation')->fetchColumn() !== 1) {
+    throw new RuntimeException('Current contact validation table was not populated.');
+}
 $check(['validation_cctlds' => []], [1 => false, 3 => false]);
 $config = ['validation_cctlds' => ['.DE', 'co.uk', 'de']];
 $keys = $check($config, [1 => false, 2 => true, 3 => true, 8 => true]);
