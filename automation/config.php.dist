@@ -154,7 +154,7 @@ $config = array(
 
     // Cron / Automation Configuration
     'cron_alert_email' => 'admin@example.com',
-    // FOSSBilling only: opt in exact ccTLD suffixes to email-only validation.
+    // FOSSBilling and WHMCS: opt in exact ccTLD suffixes to email-only validation.
     'validation_cctlds' => [], // e.g. ['de', 'co.uk']
     'validation_admin_notifications' => false, // Email the admin about validation emails, reminders and clientHold changes.
     'cron_tools' => true,
