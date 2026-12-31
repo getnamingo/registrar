@@ -28,7 +28,9 @@ Open source ICANN-accredited domain registrar management system.
 
 - **Expired Registration Recovery Policy (ERRP)**: Implements ICANN-compliant expiration, redemption, and deletion workflows.
 
-- **Contact Validation**: Performs ICANN-required and NIS2-compliant registrant contact validation and verification workflows.
+- **ICANN Contact Validation**: Supports ICANN-required registrant contact verification, automated notifications, revalidation, and domain suspension and restoration workflows.
+
+- **NIS2 Registrant Verification**: Supports NIS2 Article 28 registration data verification workflows, including configurable ccTLD email verification, annual data accuracy reminders, manual verification with audit records, and registry-specific integration.
 
 - **Restored Names Accuracy Policy**: Keeps qualifying names on registrar hold after RGP restoration until post-deletion contact accuracy is verified.
 
