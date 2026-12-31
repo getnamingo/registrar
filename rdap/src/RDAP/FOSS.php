@@ -49,16 +49,24 @@ class FOSS implements RdapInterface
         $stmt->bindParam(':sld', $sld);
         $stmt->bindParam(':tld', $tld);
         $stmt->execute();
-        return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $domainDetails = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$domainDetails) {
+            return null;
+        }
+
+        $stmt = $pdo->prepare("SELECT * FROM domain_meta WHERE domain_id = :domain_id");
+        $stmt->bindParam(':domain_id', $domainDetails['id']);
+        $stmt->execute();
+        $domainDetails['meta'] = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        if (!empty($domainDetails['meta']['registry_updated_at'])) {
+            $domainDetails['update'] = str_replace(' ', 'T', $domainDetails['meta']['registry_updated_at']) . 'Z';
+        }
+        return $domainDetails;
     }
 
     public function getContacts(PDOProxy $pdo, string $domain, array $domainDetails): array
     {
-        $stmt = $pdo->prepare("SELECT * FROM domain_meta WHERE domain_id = :domain_id");
-        $stmt->bindParam(':domain_id', $domainDetails['id']);
-        $stmt->execute();
-        $meta = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
-
+        $meta = $domainDetails['meta'] ?? [];
         $contactData = [];
         foreach ($domainDetails as $key => $value) {
             if (str_starts_with($key, 'contact_')) {
