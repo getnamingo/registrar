@@ -97,6 +97,9 @@ class FOSS implements WhoisInterface
             $stmtMeta->bindParam(':domain_id', $f['id'], PDO::PARAM_INT);
             $stmtMeta->execute();
             $domainMeta = $stmtMeta->fetch(PDO::FETCH_ASSOC);
+            if (!empty($domainMeta['registry_updated_at'])) {
+                $f['update'] = str_replace(' ', 'T', $domainMeta['registry_updated_at']) . 'Z';
+            }
 
             $statusQuery = "SELECT status FROM domain_status WHERE domain_id = :domain_id";
             $stmtStatus = $pdo->prepare($statusQuery);
