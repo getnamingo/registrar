@@ -805,7 +805,7 @@ upgrade_fossbilling_modules() {
         done
     fi
 
-    # Synchronize installed module versions with manifests
+    # File upgrades bypass the Registrar extension's install/update hooks.
     php <<'PHP'
 <?php
 $config = require '/var/www/config.php';
@@ -817,6 +817,11 @@ $pdo = new PDO(
     $db['password'],
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
 );
+
+if ($pdo->query("SELECT 1 FROM extension WHERE type = 'mod' AND name = 'registrar' AND status = 'installed'")->fetchColumn()
+    && !$pdo->query("SHOW COLUMNS FROM domain_meta WHERE Field = 'registry_updated_at'")->fetch()) {
+    $pdo->exec('ALTER TABLE domain_meta ADD COLUMN registry_updated_at DATETIME DEFAULT NULL');
+}
 
 $stmt = $pdo->prepare(
     "UPDATE extension SET version = ? WHERE type = 'mod' AND name = ? AND status = 'installed'"
