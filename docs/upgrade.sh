@@ -874,7 +874,7 @@ upgrade_fossbilling_modules() {
 
     upgrade_epp_profiles fossbilling /var/www
     if [[ -d /var/www/modules/Servicedns ]]; then
-        upgrade_dns_module fossbilling-dns 1.2.8 /var/www/modules/Servicedns
+        upgrade_dns_module fossbilling-dns 1.3.0 /var/www/modules/Servicedns
         (cd /var/www && runuser -u www-data -- php modules/Servicedns/upgrade.php)
     fi
 

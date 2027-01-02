@@ -93,7 +93,7 @@ install_dns_module() {
         fossbilling)
             repo="fossbilling-dns"
             module="Servicedns"
-            version="1.2.8"
+            version="1.3.0"
             ;;
         whmcs)
             repo="whmcs-dns"
