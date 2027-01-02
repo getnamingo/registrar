@@ -472,17 +472,18 @@ if [[ -s /var/www/di.php ]]; then
 "A FOSSBilling installation was detected.
 
 This script will also upgrade the Namingo Registrar
-FOSSBilling modules, synchronize their versions,
-and upgrade the Tide theme if installed.
+FOSSBilling modules, installed EPP and DNS modules,
+synchronize their versions, and upgrade the Tide theme if installed.
 
 FOSSBilling core will not be upgraded."
 
 fi
 
-if [[ -d /var/www/whmcs/modules/addons/namingo_registrar ]]; then
-    warn "A WHMCS Namingo Registrar module was detected.
+if [[ -f /var/www/whmcs/init.php || -d /var/www/whmcs/modules/addons/namingo_registrar ]]; then
+    warn "A WHMCS installation was detected.
 
-The module will be replaced with the ${CLONE_REF} source.
+Installed Namingo EPP and DNS modules will be upgraded.
+The Namingo Registrar addon, if installed, will be replaced with the ${CLONE_REF} source.
 WHMCS core will not be upgraded."
 fi
 
@@ -773,6 +774,72 @@ run_migrations() {
     done
 }
 
+# Upgrade only existing Namingo EPP profiles, using their canonical installers.
+upgrade_epp_profiles() {
+    local billing=$1 path=$2 label file name profile installer supported
+    local -a files profiles=()
+
+    case "$billing" in
+        fossbilling)
+            label="FOSSBilling"
+            files=("$path"/library/Registrar/Adapter/*.php)
+            ;;
+        whmcs)
+            label="WHMCS"
+            files=("$path"/modules/registrars/*/*.php)
+            ;;
+    esac
+
+    for file in "${files[@]}"; do
+        [[ -f "$file" && ! -L "$file" ]] || continue
+        grep -Fq "Namingo EPP Registrar module for $label" "$file" || continue
+        name=${file##*/}
+        profile=${name%.php}
+        profile=${profile,,}
+        [[ "$profile" =~ ^[a-z][a-z0-9]*$ ]] || continue
+
+        # Match the canonical installer's destination, not arbitrary/custom files.
+        if [[ "$billing" == fossbilling ]]; then
+            [[ "$name" == "${profile^}.php" ]] || continue
+        else
+            [[ "$file" == "$path/modules/registrars/$profile/$profile.php" && ! -L "${file%/*}" ]] || continue
+        fi
+        profiles+=("$profile")
+    done
+
+    [[ ${#profiles[@]} -gt 0 ]] || return 0
+
+    installer="${STAGING_DIR}/install-$billing-epp.sh"
+    curl -fsSL "https://raw.githubusercontent.com/getnamingo/$billing-epp-registrar/main/install-$billing-epp.sh" -o "$installer"
+
+    # Use the installer's supported profiles, rather than maintaining a second list.
+    supported="$(bash "$installer" --help | awk '/^  (cc|g|r):/ {for (i=2; i<=NF; i++) print $i}')"
+    [[ -n "$supported" ]] || die "Could not determine supported $billing EPP profiles."
+    for profile in "${profiles[@]}"; do
+        if ! grep -Fxq "$profile" <<< "$supported"; then
+            warn "Skipping unsupported $billing EPP profile: $profile (upgrade manually)."
+            continue
+        fi
+        log "Upgrading $billing EPP profile: $profile"
+        bash "$installer" "$profile" "$path"
+    done
+}
+
+# DNS release archives include the production dependencies; overlay existing files.
+upgrade_dns_module() {
+    local repo=$1 version=$2 dest=$3
+    [[ -d "$dest" ]] || return 0
+
+    local release="$repo-v$version" stage="${STAGING_DIR}/$repo"
+    log "Upgrading $repo to v$version"
+    mkdir -p "$stage"
+    curl -fsSL "https://github.com/getnamingo/$repo/releases/download/v$version/$release.tar.gz" -o "$stage/$release.tar.gz"
+    tar -xzf "$stage/$release.tar.gz" -C "$stage"
+    [[ -d "$stage/$release/${dest##*/}" ]] || die "DNS module missing from $release."
+    cp -a "$stage/$release/${dest##*/}/." "$dest/"
+    chown -R www-data:www-data "$dest"
+}
+
 # ---------------------------------------------------------
 # FOSSBilling modules
 # ---------------------------------------------------------
@@ -805,6 +872,12 @@ upgrade_fossbilling_modules() {
         done
     fi
 
+    upgrade_epp_profiles fossbilling /var/www
+    if [[ -d /var/www/modules/Servicedns ]]; then
+        upgrade_dns_module fossbilling-dns 1.2.8 /var/www/modules/Servicedns
+        (cd /var/www && runuser -u www-data -- php modules/Servicedns/upgrade.php)
+    fi
+
     # File upgrades bypass the Registrar extension's install/update hooks.
     php <<'PHP'
 <?php
@@ -827,8 +900,8 @@ $stmt = $pdo->prepare(
     "UPDATE extension SET version = ? WHERE type = 'mod' AND name = ? AND status = 'installed'"
 );
 
-foreach (['Registrar', 'Domaincontactvalidation', 'Validation', 'Contact', 'Tmch', 'Whois', 'Mosapimonitor', 'Domainx', 'Domains'] as $module) {
-    if (in_array($module, ['Domainx', 'Domains'], true) && !is_file("/var/www/modules/$module/manifest.json")) continue;
+foreach (['Registrar', 'Domaincontactvalidation', 'Validation', 'Contact', 'Tmch', 'Whois', 'Mosapimonitor', 'Domainx', 'Domains', 'Servicedns'] as $module) {
+    if (in_array($module, ['Domainx', 'Domains', 'Servicedns'], true) && !is_file("/var/www/modules/$module/manifest.json")) continue;
     $manifest = json_decode(file_get_contents("/var/www/modules/$module/manifest.json"), true, 512, JSON_THROW_ON_ERROR);
     $stmt->execute([$manifest['version'], strtolower($module)]);
 }
@@ -841,6 +914,11 @@ PHP
 }
 
 upgrade_whmcs_modules() {
+    if [[ -f /var/www/whmcs/init.php ]]; then
+        upgrade_epp_profiles whmcs /var/www/whmcs
+        upgrade_dns_module whmcs-dns 1.0.3 /var/www/whmcs/modules/addons/whmcs_dns
+    fi
+
     local module_dir="/var/www/whmcs/modules/addons/namingo_registrar"
     [[ -d "$module_dir" ]] || return 0
 

@@ -44,7 +44,7 @@ Download and run the corresponding upgrade script for your target release:
 
 ### Step 3: Upgrade Namingo Modules
 
-Starting with v1.2.7, all applicable modules and the Tide theme are upgraded automatically, except for the EPP and DNS modules, which must be upgraded manually.
+Starting with v1.2.7, applicable modules and the Tide theme are upgraded automatically. The current universal upgrader also upgrades installed Namingo EPP profiles supported by the canonical installers and installed DNS modules, including the FOSSBilling DNS migration. Older upgrade scripts and unsupported/custom EPP modules still require manual upgrades.
 
 Install, configure or upgrade the applicable modules as required by the release:
 
